@@ -53,9 +53,12 @@ function ref(name, root = view) {
   return root.querySelector(`[data-ref="${name}"]`);
 }
 
+// Every tick rewrites the page's numbers, so an unchanged value is left alone:
+// assigning it again replaces the text node and drops whatever was selected in it.
 function setText(name, value, root = view) {
   const node = ref(name, root);
-  if (node) node.textContent = value;
+  const text = String(value ?? '');
+  if (node && node.textContent !== text) node.textContent = text;
 }
 
 function applyTheme(dark) {
@@ -169,7 +172,9 @@ function applyPayload(payload) {
   trackSeries(payload);
 
   const version = document.getElementById('sideVersion');
-  if (version && payload.version) version.textContent = `v${payload.version}`;
+  if (version && payload.version && version.textContent !== `v${payload.version}`) {
+    version.textContent = `v${payload.version}`;
+  }
 
   const summary = payload.summary || {};
   const fleet = state.fleet;
@@ -432,6 +437,8 @@ function syncServerCards(servers) {
       : `<div class="card empty">${t('noServers')}</div>`;
     host.querySelectorAll('[data-card]').forEach((card) => {
       card.addEventListener('click', () => {
+        // Dragging across an IP to copy it ends in a click too; that one stays put.
+        if (!window.getSelection().isCollapsed) return;
         window.location.hash = `#/server/${card.dataset.card}`;
       });
     });
@@ -444,7 +451,8 @@ function syncServerCards(servers) {
       const down = members.reduce((sum, s) => sum + (s.status && s.online ? s.status.netIO.down : 0), 0);
       const meta = ref(`groupMeta-${tag}`, host);
       if (meta) {
-        meta.textContent = `${t('onlineOf', { online, total: members.length })} · ↑ ${speedFormat(up)} ↓ ${speedFormat(down)}`;
+        const text = `${t('onlineOf', { online, total: members.length })} · ↑ ${speedFormat(up)} ↓ ${speedFormat(down)}`;
+        if (meta.textContent !== text) meta.textContent = text;
         meta.style.color = online < members.length ? 'var(--crit)' : '';
       }
     }

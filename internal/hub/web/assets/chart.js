@@ -181,15 +181,13 @@ function attachTooltip(container, svg, opts, geo) {
   });
 
   const hide = () => {
+    container.__hoverX = null;
     tip.style.opacity = '0';
     crosshair.setAttribute('visibility', 'hidden');
     markers.forEach((dot) => dot.setAttribute('visibility', 'hidden'));
   };
 
-  svg.addEventListener('mouseleave', hide);
-  svg.addEventListener('mousemove', (event) => {
-    const box = svg.getBoundingClientRect();
-    const relative = event.clientX - box.left;
+  const showAt = (relative) => {
     const ratio = geo.plotW <= 0 ? 0 : (relative - geo.padLeft) / geo.plotW;
     const index = Math.min(geo.count - 1, Math.max(0, Math.round(ratio * (geo.count - 1))));
     const x = geo.xAt(index);
@@ -216,5 +214,14 @@ function attachTooltip(container, svg, opts, geo) {
     tip.style.left = `${Math.min(Math.max(x, 60), container.clientWidth - 60)}px`;
     tip.style.top = `${geo.padTop + 8}px`;
     tip.style.opacity = '1';
+  };
+
+  svg.addEventListener('mouseleave', hide);
+  svg.addEventListener('mousemove', (event) => {
+    container.__hoverX = event.clientX - svg.getBoundingClientRect().left;
+    showAt(container.__hoverX);
   });
+  // Each tick swaps in a new SVG under a resting pointer; without this the
+  // tooltip would vanish every two seconds until the mouse moved again.
+  if (container.__hoverX != null) showAt(container.__hoverX);
 }
