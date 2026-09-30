@@ -506,6 +506,7 @@ systemctl daemon-reload
 systemctl enable srvmon-hub >/dev/null 2>&1
 # restart, not `enable --now`: on an update run the unit is already active, and
 # --now is a no-op there, so the freshly built binary would never be picked up.
+STARTED_AT="$(date '+%Y-%m-%d %H:%M:%S')"
 systemctl restart srvmon-hub
 sleep 2
 
@@ -517,14 +518,22 @@ if systemctl is-active --quiet srvmon-hub; then
   if [ -n "$ADMIN_PASSWORD" ]; then
     echo -e "   sign in as ${ADMIN_USER} with the password you chose"
   else
-    echo -e "   first-run login:"
-    journalctl -u srvmon-hub --no-pager 2>/dev/null | grep -E "username:|password:" | tail -n 2 || true
+    # Only this start's log: the generated password stays in the journal forever,
+    # and an update run would otherwise reprint the first install's password.
+    first_login="$(journalctl -u srvmon-hub --since "$STARTED_AT" --no-pager 2>/dev/null |
+      grep -E "username:|password:" | tail -n 2 || true)"
+    if [ -n "$first_login" ]; then
+      echo -e "   first-run login:"
+      echo "$first_login"
+    else
+      echo -e "   sign in with your existing account (reset it with: ${blue}srvmon password${plain})"
+    fi
   fi
   echo -e "${green}────────────────────────────────────────────────────────${plain}"
   echo -e " manage:    ${blue}srvmon${plain}   (menu: status, logs, update, password, uninstall)"
   echo -e " logs:      ${blue}journalctl -u srvmon-hub -f${plain}"
   echo -e " update:    ${blue}srvmon update${plain}, or re-run this installer"
-  echo -e " uninstall: ${blue}bash <(curl -fsSL https://raw.githubusercontent.com/$REPO/$BRANCH/scripts/install-hub.sh) --uninstall${plain}"
+  echo -e " uninstall: ${blue}bash <(curl -fsSL https://raw.githubusercontent.com/$REPO/${BRANCH:-main}/scripts/install-hub.sh) --uninstall${plain}"
   echo
   echo -e " Next: open the dashboard, go to Servers → Add server, and paste the"
   echo -e " one-liner it gives you on each machine you want to monitor."
