@@ -53,8 +53,12 @@ func (h *Hub) handleAgentPush(w http.ResponseWriter, r *http.Request) {
 		log.Printf("touch server %d: %v", server.ID, err)
 	}
 
-	h.maybePersist(server.ID, snap, now)
-	h.alerts.observe(server, snap, now)
+	// A disabled server keeps being accepted, so its agent neither errors nor
+	// misses an update, but it writes no history and raises no alerts.
+	if !server.Disabled {
+		h.maybePersist(server.ID, snap, now)
+		h.alerts.observe(server, snap, now)
+	}
 
 	reply := map[string]any{"interval": h.cfg.PushInterval}
 	// The agent is told to update on every push until it reports the target

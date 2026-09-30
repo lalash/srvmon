@@ -135,8 +135,8 @@ func (a *alertEngine) checkOffline() {
 	limit := a.hub.offlineAfter()
 
 	for _, server := range servers {
-		if server.LastSeen == 0 {
-			continue // never reported; nothing to go quiet
+		if server.LastSeen == 0 || server.Disabled {
+			continue // never reported, or switched off on purpose
 		}
 		down := now.Unix()-server.LastSeen > limit
 

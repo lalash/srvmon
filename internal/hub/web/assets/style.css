@@ -768,6 +768,14 @@ a {
   opacity: 0.55;
 }
 
+.row-disabled td:not(:last-child):not(.cell-switch) {
+  opacity: 0.5;
+}
+
+.cell-switch {
+  width: 1%;
+}
+
 /* — controls — */
 
 .btn {
@@ -945,6 +953,25 @@ textarea.input {
   transform: translateX(18px);
 }
 
+/* The knob starts at the inline start, which is the right edge in Persian. */
+[dir='rtl'] .switch input:checked::after {
+  transform: translateX(-18px);
+}
+
+.switch-success input:checked {
+  background: var(--success);
+}
+
+/* Off is outlined with a grey knob so it reads as off at a glance, not as a faint on. */
+.switch-success input:not(:checked) {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--text-3);
+}
+
+.switch-success input:not(:checked)::after {
+  background: var(--text-3);
+}
+
 /* — table — */
 
 .table {
@@ -970,6 +997,19 @@ textarea.input {
   border-bottom: 1px solid var(--line-soft);
   color: var(--text);
   vertical-align: middle;
+}
+
+.table .group-row td {
+  padding: 18px 12px 6px;
+}
+
+.table .group-row .srv-group-head {
+  margin-bottom: 0;
+}
+
+.table tr:has(+ .group-row) td,
+.table .group-row td {
+  border-bottom: 0;
 }
 
 .table tr:last-child td {

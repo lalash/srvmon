@@ -982,10 +982,10 @@ async function refreshServersTable() {
 
   box.innerHTML = `<table class="table">
     <thead><tr>
-      <th>${t('serverName')}</th><th>${t('status')}</th><th>${t('lastSeen')}</th>
+      <th>${t('serverName')}</th><th>${t('active')}</th><th>${t('status')}</th><th>${t('lastSeen')}</th>
       <th>${t('agentVersion')}</th><th></th>
     </tr></thead>
-    <tbody>${data.servers.map(serverRowMarkup).join('')}</tbody>
+    <tbody>${serverTableBody(data.servers)}</tbody>
   </table>`;
 
   box.querySelectorAll('[data-action]').forEach((button) => {
@@ -998,6 +998,13 @@ async function refreshServersTable() {
       if (button.dataset.action === 'install') showInstallDialog(server);
       if (button.dataset.action === 'rotate') rotateToken(server);
       if (button.dataset.action === 'delete') deleteServer(server);
+    });
+  });
+
+  box.querySelectorAll('[data-toggle]').forEach((input) => {
+    input.addEventListener('change', async () => {
+      const server = data.servers.find((item) => item.id === Number(input.dataset.toggle));
+      if (server && !(await setServerDisabled(server, !input.checked))) input.checked = !input.checked;
     });
   });
 }
@@ -1023,14 +1030,45 @@ function agentCell(server) {
     </button>`;
 }
 
-function serverRowMarkup(server) {
+// Same grouping as the overview, so a server sits under the same heading on both
+// screens; a fleet with no tags at all stays one plain list.
+function serverTableBody(servers) {
+  const groups = groupsOf(servers);
+  const showHeadings = groups.length > 1 || (groups.length === 1 && groups[0][0] !== '');
+  return groups.map(([tag, members]) => {
+    const rows = members.map(serverRowMarkup).join('');
+    if (!showHeadings) return rows;
+    const online = members.filter((server) => server.online && !server.disabled).length;
+    return `<tr class="group-row"><td colspan="6">
+      <div class="srv-group-head">
+        <span class="srv-group-name">${escapeHtml(tag || t('ungrouped'))}</span>
+        <span class="srv-group-rule"></span>
+        <span class="srv-group-meta">${t('onlineOf', { online, total: members.length })}</span>
+      </div>
+    </td></tr>${rows}`;
+  }).join('');
+}
+
+function statusPill(server) {
+  if (server.disabled) {
+    return `<span class="pill" style="color:var(--text-3)"><span class="dot"></span>${t('disabled')}</span>`;
+  }
   const color = server.online ? 'var(--success)' : 'var(--crit)';
-  return `<tr>
+  return `<span class="pill" style="color:${color}"><span class="dot"></span>${server.online ? t('online') : t('offline')}</span>`;
+}
+
+function serverRowMarkup(server) {
+  return `<tr${server.disabled ? ' class="row-disabled"' : ''}>
     <td dir="ltr">
       <div style="font-weight:600">${escapeHtml(server.name)}</div>
       <div class="ov-sub">${escapeHtml(server.hostname || '')} ${escapeHtml(server.ipv4 || '')}</div>
     </td>
-    <td><span class="pill" style="color:${color}"><span class="dot"></span>${server.online ? t('online') : t('offline')}</span></td>
+    <td class="cell-switch">
+      <label class="switch switch-success" title="${server.disabled ? t('enable') : t('disable')}">
+        <input type="checkbox" data-toggle="${server.id}" aria-label="${t('active')}"${server.disabled ? '' : ' checked'}>
+      </label>
+    </td>
+    <td>${statusPill(server)}</td>
     <td dir="ltr">${formatDateTime(server.lastSeen)}</td>
     <td dir="ltr" style="white-space:nowrap">${agentCell(server)}</td>
     <td style="text-align:end;white-space:nowrap">
@@ -1177,6 +1215,19 @@ async function copyText(text) {
     document.execCommand('copy');
     area.remove();
     toast(t('copied'), 'ok');
+  }
+}
+
+// Only the flag is sent; the hub keeps the name, group and order it already has.
+async function setServerDisabled(server, disabled) {
+  try {
+    await api(`/api/servers/${server.id}`, { method: 'PATCH', body: JSON.stringify({ disabled }) });
+    toast(t(disabled ? 'serverDisabled' : 'serverEnabled', { name: server.name }), 'ok');
+    await refreshServersTable();
+    return true;
+  } catch (error) {
+    toast(error.message, 'error');
+    return false;
   }
 }
 

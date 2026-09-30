@@ -32,6 +32,7 @@ type serverView struct {
 	InstallCommand   string            `json:"installCommand,omitempty"`
 	UninstallCommand string            `json:"uninstallCommand,omitempty"`
 	UpdateTo         string            `json:"updateTo,omitempty"`
+	Disabled         bool              `json:"disabled"`
 	Status           *metrics.Snapshot `json:"status,omitempty"`
 	Live             []Sample          `json:"live,omitempty"`
 }
@@ -80,6 +81,9 @@ func (h *Hub) dashboard(withLive bool) dashboardPayload {
 
 	var cpuSum, memSum, diskSum float64
 	for _, srv := range servers {
+		if srv.Disabled {
+			continue
+		}
 		view := viewOf(srv, now, offlineAfter)
 		snap, points, _, ok := h.live.Get(srv.ID)
 		if ok {
@@ -101,7 +105,7 @@ func (h *Hub) dashboard(withLive bool) dashboardPayload {
 		payload.Servers = append(payload.Servers, view)
 	}
 
-	payload.Summary.Total = len(servers)
+	payload.Summary.Total = len(payload.Servers)
 	payload.Summary.Offline = payload.Summary.Total - payload.Summary.Online
 	if payload.Summary.Online > 0 {
 		online := float64(payload.Summary.Online)
@@ -129,6 +133,7 @@ func viewOf(srv *Server, now time.Time, offlineAfter int64) serverView {
 		IPv4:         srv.IPv4,
 		IPv6:         srv.IPv6,
 		UpdateTo:     srv.UpdateTo,
+		Disabled:     srv.Disabled,
 	}
 }
 
@@ -204,9 +209,10 @@ func (h *Hub) handleListServers(w http.ResponseWriter, r *http.Request) {
 }
 
 type serverInput struct {
-	Name string `json:"name"`
-	Tag  string `json:"tag"`
-	Sort int    `json:"sort"`
+	Name     string `json:"name"`
+	Tag      string `json:"tag"`
+	Sort     int    `json:"sort"`
+	Disabled bool   `json:"disabled"`
 }
 
 func (h *Hub) handleCreateServer(w http.ResponseWriter, r *http.Request) {
@@ -246,7 +252,7 @@ func (h *Hub) handleUpdateServer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	in := serverInput{Name: srv.Name, Tag: srv.Tag, Sort: srv.Sort}
+	in := serverInput{Name: srv.Name, Tag: srv.Tag, Sort: srv.Sort, Disabled: srv.Disabled}
 	if err := decodeJSON(r, &in); err != nil {
 		writeJSON(w, http.StatusBadRequest, apiError{Error: err.Error()})
 		return
@@ -256,9 +262,13 @@ func (h *Hub) handleUpdateServer(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, apiError{Error: "name is required"})
 		return
 	}
-	if err := h.store.UpdateServer(id, in.Name, strings.TrimSpace(in.Tag), in.Sort); err != nil {
+	if err := h.store.UpdateServer(id, in.Name, strings.TrimSpace(in.Tag), in.Sort, in.Disabled); err != nil {
 		writeJSON(w, http.StatusInternalServerError, apiError{Error: err.Error()})
 		return
+	}
+	if in.Disabled != srv.Disabled {
+		// Re-enabling starts clean rather than replaying an alert state from before.
+		h.alerts.forget(id)
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

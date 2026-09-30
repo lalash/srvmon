@@ -37,6 +37,9 @@ type Server struct {
 	// It is handed to the agent on its next push and cleared once it reports
 	// having arrived, so a failed update keeps retrying rather than going quiet.
 	UpdateTo string `json:"updateTo"`
+	// Disabled servers stay registered but drop out of the dashboard, the
+	// alerts and the history until the operator turns them back on.
+	Disabled bool `json:"disabled"`
 }
 
 // Sample is one persisted history point; percentages are 0-100 and rates are
@@ -99,7 +102,8 @@ CREATE TABLE IF NOT EXISTS servers (
   ipv6          TEXT NOT NULL DEFAULT '',
   update_to     TEXT NOT NULL DEFAULT '',
   notes         TEXT NOT NULL DEFAULT '',
-  notes_at      INTEGER NOT NULL DEFAULT 0
+  notes_at      INTEGER NOT NULL DEFAULT 0,
+  disabled      INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS samples (
   server_id INTEGER NOT NULL,
@@ -159,6 +163,7 @@ func migrate(db *sql.DB) {
 		`ALTER TABLE servers ADD COLUMN update_to TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE servers ADD COLUMN notes TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE servers ADD COLUMN notes_at INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE servers ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0`,
 	}
 	for _, statement := range statements {
 		if _, err := db.Exec(statement); err != nil && !strings.Contains(err.Error(), "duplicate column") {
@@ -217,12 +222,12 @@ func InspectBackup(path string) (BackupSummary, error) {
 }
 
 const serverColumns = `id, name, token, tag, sort, created_at, last_seen,
-	hostname, os, arch, kernel, agent_version, ipv4, ipv6, update_to`
+	hostname, os, arch, kernel, agent_version, ipv4, ipv6, update_to, disabled`
 
 func scanServer(row interface{ Scan(...any) error }) (*Server, error) {
 	var v Server
 	err := row.Scan(&v.ID, &v.Name, &v.Token, &v.Tag, &v.Sort, &v.CreatedAt, &v.LastSeen,
-		&v.Hostname, &v.OS, &v.Arch, &v.Kernel, &v.AgentVersion, &v.IPv4, &v.IPv6, &v.UpdateTo)
+		&v.Hostname, &v.OS, &v.Arch, &v.Kernel, &v.AgentVersion, &v.IPv4, &v.IPv6, &v.UpdateTo, &v.Disabled)
 	if err != nil {
 		return nil, err
 	}
@@ -374,8 +379,9 @@ func (s *Store) ClearAgentUpdate(id int64) error {
 }
 
 // UpdateServer changes the operator-editable fields.
-func (s *Store) UpdateServer(id int64, name, tag string, sort int) error {
-	_, err := s.db.Exec(`UPDATE servers SET name = ?, tag = ?, sort = ? WHERE id = ?`, name, tag, sort, id)
+func (s *Store) UpdateServer(id int64, name, tag string, sort int, disabled bool) error {
+	_, err := s.db.Exec(`UPDATE servers SET name = ?, tag = ?, sort = ?, disabled = ? WHERE id = ?`,
+		name, tag, sort, disabled, id)
 	return err
 }
 
