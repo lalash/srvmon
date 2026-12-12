@@ -1,5 +1,6 @@
 import { renderChart } from './chart.js';
 import { createEditor } from './editor.js';
+import { openColorPicker, MATERIAL_SWATCHES } from './colorpicker.js';
 import { icons } from './icons.js';
 import { t, lang, setLang, applyDirection } from './i18n.js';
 import {
@@ -364,6 +365,7 @@ function serverCardMarkup(server) {
   return `<div class="card hoverable srv-card" data-card="${server.id}">
     <div class="srv-head">
       <span class="dot" data-ref="dot"></span>
+      <span class="srv-avatar" data-ref="avatar"></span>
       <span class="srv-name">${escapeHtml(server.name)}</span>
       ${server.tag ? `<span class="srv-tag">${escapeHtml(server.tag)}</span>` : ''}
       <span class="srv-uptime" data-ref="uptime"></span>
@@ -424,6 +426,8 @@ function groupMarkup(tag, members, showHeading) {
 function syncServerCards(servers) {
   const host = ref('grid');
   if (!host) return;
+  const style = (state.payload && state.payload.cardStyle) || 'top';
+  if (host.dataset.cardStyle !== style) host.dataset.cardStyle = style;
 
   const groups = groupsOf(servers);
   const showHeadings = groups.length > 1 || (groups.length === 1 && groups[0][0] !== '');
@@ -466,6 +470,8 @@ function syncServerCards(servers) {
 function updateServerCard(card, server) {
   const status = server.status;
   card.classList.toggle('srv-offline', !server.online);
+  applyServerColor(card, server.color);
+  setText('avatar', [...(server.name || '?').trim()][0].toUpperCase(), card);
 
   const dot = ref('dot', card);
   if (dot) dot.style.color = server.online ? 'var(--success)' : 'var(--crit)';
@@ -503,6 +509,21 @@ function updateServerCard(card, server) {
   }
 }
 
+// The colour is only ever a validated "#rrggbb" from the hub, set through a
+// custom property so the stylesheet decides where the accent shows.
+function applyServerColor(node, color) {
+  if (!node) return;
+  const value = /^#[0-9a-f]{6}$/.test(color || '') ? color : '';
+  if (node.style.getPropertyValue('--srv-color') === value) return;
+  if (value) node.style.setProperty('--srv-color', value);
+  else node.style.removeProperty('--srv-color');
+  node.classList.toggle('has-color', Boolean(value));
+}
+
+function colorDot(color) {
+  return /^#[0-9a-f]{6}$/.test(color || '') ? `<span class="srv-color-dot" style="background:${color}"></span>` : '';
+}
+
 function applyMeter(card, key, percent, sub) {
   setText(`${key}Pct`, `${percent.toFixed(1)}%`, card);
   setText(`${key}Sub`, sub, card);
@@ -520,6 +541,7 @@ function mountDetail() {
   view.innerHTML = `<div class="ov-page">
     <div class="ov-bar">
       <button class="btn ghost small" data-ref="back">${icons.back} ${t('backToOverview')}</button>
+      <span class="srv-color-dot" data-ref="titleColor" hidden></span>
       <h1 class="ov-title" data-ref="title">—</h1>
       <button class="btn ghost small" data-ref="rename" title="${t('edit')}" aria-label="${t('edit')}">${icons.pencil}</button>
       <span class="ov-state" data-ref="statePill"><span class="ov-state-dot"></span><span data-ref="stateText"></span></span>
@@ -679,6 +701,11 @@ function updateDetail() {
   const status = server.status;
 
   setText('title', server.name);
+  const titleColor = ref('titleColor');
+  if (titleColor) {
+    titleColor.hidden = !server.color;
+    titleColor.style.background = server.color || '';
+  }
   const pill = ref('statePill');
   if (pill) {
     pill.dataset.state = server.online ? 'running' : 'stop';
@@ -982,7 +1009,7 @@ async function refreshServersTable() {
 
   box.innerHTML = `<table class="table">
     <thead><tr>
-      <th>${t('serverName')}</th><th>${t('active')}</th><th>${t('status')}</th><th>${t('lastSeen')}</th>
+      <th>${t('serverName')}</th><th>${t('active')}</th><th>${t('status')}</th><th>${t('route')}</th><th>${t('lastSeen')}</th>
       <th>${t('agentVersion')}</th><th></th>
     </tr></thead>
     <tbody>${serverTableBody(data.servers)}</tbody>
@@ -1039,7 +1066,7 @@ function serverTableBody(servers) {
     const rows = members.map(serverRowMarkup).join('');
     if (!showHeadings) return rows;
     const online = members.filter((server) => server.online && !server.disabled).length;
-    return `<tr class="group-row"><td colspan="6">
+    return `<tr class="group-row"><td colspan="7">
       <div class="srv-group-head">
         <span class="srv-group-name">${escapeHtml(tag || t('ungrouped'))}</span>
         <span class="srv-group-rule"></span>
@@ -1057,10 +1084,18 @@ function statusPill(server) {
   return `<span class="pill" style="color:${color}"><span class="dot"></span>${server.online ? t('online') : t('offline')}</span>`;
 }
 
+// Which hub address the agent's last report came through, so a server that
+// fell back to a CDN domain, or was installed with the wrong one, stands out.
+function routeCell(server) {
+  if (!server.lastHost) return '<span class="ov-sub">—</span>';
+  const label = server.routePrimary ? t('primaryAddress') : server.route;
+  return `<span class="route-pill${server.routePrimary ? '' : ' route-alt'}" dir="auto" title="${escapeHtml(server.lastHost)}">${escapeHtml(label)}</span>`;
+}
+
 function serverRowMarkup(server) {
   return `<tr${server.disabled ? ' class="row-disabled"' : ''}>
     <td dir="ltr">
-      <div style="font-weight:600">${escapeHtml(server.name)}</div>
+      <div style="font-weight:600">${colorDot(server.color)}${escapeHtml(server.name)}</div>
       <div class="ov-sub">${escapeHtml(server.hostname || '')} ${escapeHtml(server.ipv4 || '')}</div>
     </td>
     <td class="cell-switch">
@@ -1069,6 +1104,7 @@ function serverRowMarkup(server) {
       </label>
     </td>
     <td>${statusPill(server)}</td>
+    <td>${routeCell(server)}</td>
     <td dir="ltr">${formatDateTime(server.lastSeen)}</td>
     <td dir="ltr" style="white-space:nowrap">${agentCell(server)}</td>
     <td style="text-align:end;white-space:nowrap">
@@ -1138,6 +1174,13 @@ function editServerDialog(server, onSaved = refreshServersTable) {
       <input class="input" data-ref="name" value="${escapeHtml(server.name)}"></div>
     <div class="field"><label>${t('group')}</label>
       <input class="input" data-ref="tag" value="${escapeHtml(server.tag || '')}" placeholder="europe"></div>
+    <div class="field"><label>${t('cardColor')} <span class="color-field-value" data-ref="colorText" dir="ltr"></span></label>
+      <div class="color-row" data-ref="colorRow">
+        <button type="button" class="color-chip color-chip-none" data-chip="" title="${t('noColor')}"></button>
+        ${MATERIAL_SWATCHES.map((hex) => `<button type="button" class="color-chip" data-chip="${hex}" style="background:${hex}" title="${hex}"></button>`).join('')}
+        <button type="button" class="color-chip color-chip-custom" data-ref="color" title="${t('customColor')}"></button>
+      </div>
+      <span class="hint">${t('cardColorHint')}</span></div>
     <p class="section-sub">${t('editServerHint')}</p>
     <div class="modal-foot">
       <button class="btn" data-ref="cancel">${t('cancel')}</button>
@@ -1148,6 +1191,37 @@ function editServerDialog(server, onSaved = refreshServersTable) {
   nameInput.focus();
   nameInput.select();
 
+  let color = server.color || '';
+  const showColor = () => {
+    setText('colorText', color || t('noColor'), mask);
+    const preset = MATERIAL_SWATCHES.includes(color);
+    ref('colorRow', mask).querySelectorAll('[data-chip]').forEach((chip) => {
+      chip.classList.toggle('active', chip.dataset.chip === color);
+    });
+    // A colour picked by hand shows on the custom chip, so it is still visible.
+    const custom = ref('color', mask);
+    custom.classList.toggle('active', Boolean(color) && !preset);
+    custom.style.background = color && !preset ? color : '';
+  };
+  showColor();
+  ref('colorRow', mask).querySelectorAll('[data-chip]').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      color = chip.dataset.chip;
+      showColor();
+    });
+  });
+  let closePicker = null;
+  ref('color', mask).addEventListener('click', () => {
+    closePicker = openColorPicker(ref('color', mask), color, { none: t('noColor'), done: t('done') }, (value) => {
+      color = value;
+      showColor();
+    });
+  });
+  const dismiss = () => {
+    if (closePicker) closePicker();
+    mask.remove();
+  };
+
   const submit = async () => {
     const name = nameInput.value.trim();
     if (!name) {
@@ -1157,9 +1231,9 @@ function editServerDialog(server, onSaved = refreshServersTable) {
     try {
       await api(`/api/servers/${server.id}`, {
         method: 'PATCH',
-        body: JSON.stringify({ name, tag: ref('tag', mask).value.trim(), sort: server.sort }),
+        body: JSON.stringify({ name, tag: ref('tag', mask).value.trim(), sort: server.sort, color }),
       });
-      mask.remove();
+      dismiss();
       toast(t('saved'), 'ok');
       await onSaved();
     } catch (error) {
@@ -1167,18 +1241,32 @@ function editServerDialog(server, onSaved = refreshServersTable) {
     }
   };
 
-  ref('cancel', mask).addEventListener('click', () => mask.remove());
+  ref('cancel', mask).addEventListener('click', dismiss);
   ref('save', mask).addEventListener('click', submit);
   mask.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') submit();
-    if (event.key === 'Escape') mask.remove();
+    if (event.key === 'Enter' && event.target.tagName === 'INPUT') submit();
+    if (event.key === 'Escape') dismiss();
   });
+}
+
+function installOptionsMarkup(server) {
+  const options = server.installOptions || [];
+  if (options.length < 2) return `<div class="code">${escapeHtml(server.installCommand)}</div>`;
+  return `<p class="section-sub">${t('installChoose')}</p>` + options.map((option, index) => `
+    <div class="install-option">
+      <div class="install-option-head">
+        <b dir="auto">${escapeHtml(option.primary ? t('primaryAddress') : option.label)}</b>
+        <span class="ov-sub" dir="ltr">${escapeHtml(option.url)}</span>
+        <button class="btn small" data-copy-option="${index}">${icons.copy} ${t('copy')}</button>
+      </div>
+      <div class="code">${escapeHtml(option.command)}</div>
+    </div>`).join('');
 }
 
 function showInstallDialog(server) {
   const mask = openModal(`<h3>${t('installTitle')}</h3>
     <p class="section-sub">${t('installSub')}</p>
-    <div class="code">${escapeHtml(server.installCommand)}</div>
+    ${installOptionsMarkup(server)}
     <div class="field" style="margin-top:16px">
       <label>${t('token')}</label>
       <div class="code">${escapeHtml(server.token)}</div>
@@ -1201,6 +1289,9 @@ function showInstallDialog(server) {
   ref('close', mask).addEventListener('click', () => mask.remove());
   ref('copy', mask).addEventListener('click', () => copyText(server.installCommand));
   ref('copyUninstall', mask).addEventListener('click', () => copyText(server.uninstallCommand || ''));
+  mask.querySelectorAll('[data-copy-option]').forEach((button) => {
+    button.addEventListener('click', () => copyText(server.installOptions[Number(button.dataset.copyOption)].command));
+  });
 }
 
 async function copyText(text) {
@@ -1236,7 +1327,7 @@ async function rotateToken(server) {
   try {
     const data = await api(`/api/servers/${server.id}/token`, { method: 'POST' });
     await refreshServersTable();
-    showInstallDialog({ ...server, token: data.token, installCommand: data.installCommand });
+    showInstallDialog({ ...server, token: data.token, installCommand: data.installCommand, installOptions: data.installOptions });
   } catch (error) {
     toast(error.message, 'error');
   }
@@ -1325,6 +1416,35 @@ async function mountSettings() {
     </div>
 
     <div class="card card-pad">
+      <h2 class="section-title">${t('cardAppearance')}</h2>
+      <p class="section-sub">${t('cardAppearanceSub')}</p>
+      <div class="style-options" data-ref="styleOptions">
+        ${CARD_STYLES.map((style) => `
+          <button type="button" class="style-option" data-style="${style}">
+            <span class="style-preview" data-card-style="${style}">
+              <span class="card srv-card has-color style-mini" style="--srv-color:#ff9800">
+                <span class="style-mini-head"><span class="srv-avatar">S</span><i></i></span>
+                <i></i><i class="short"></i>
+              </span>
+            </span>
+            <span class="style-option-label">${t(`cardStyle_${style}`)}</span>
+          </button>`).join('')}
+      </div>
+    </div>
+
+    <div class="card card-pad">
+      <h2 class="section-title">${t('domains')}</h2>
+      <p class="section-sub">${t('domainsSub')}</p>
+      <div class="table-scroll" data-ref="domainList"><div class="empty">…</div></div>
+      <div class="domain-add">
+        <input class="input" data-ref="domainLabel" dir="auto" placeholder="${t('domainLabelPlaceholder')}">
+        <input class="input" data-ref="domainUrl" dir="ltr" placeholder="https://cdn-domain.com:2083">
+        <button class="btn primary" data-ref="domainAdd">${icons.plus} ${t('addDomain')}</button>
+      </div>
+      <p class="hint" style="margin-top:10px">${t('domainsHint')}</p>
+    </div>
+
+    <div class="card card-pad">
       <h2 class="section-title">${t('backup')}</h2>
       <p class="section-sub">${t('backupSub')}</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
@@ -1349,8 +1469,10 @@ async function mountSettings() {
     </div>
   </div>`;
 
+  let settingsStyle = 'top';
   try {
     const settings = await api('/api/settings');
+    settingsStyle = settings.cardStyle || 'top';
     ref('alertsEnabled').checked = settings.alertsEnabled;
     ref('cpuThreshold').value = settings.cpuThreshold;
     ref('memThreshold').value = settings.memThreshold;
@@ -1382,6 +1504,160 @@ async function mountSettings() {
   });
   ref('saveAccount').addEventListener('click', saveAccount);
   wireBackup();
+  wireDomains();
+  wireCardStyles(settingsStyle);
+}
+
+const CARD_STYLES = ['top', 'side', 'wash', 'outline', 'avatar', 'combo'];
+
+function wireCardStyles(current) {
+  const box = ref('styleOptions');
+  const mark = (style) => box.querySelectorAll('[data-style]').forEach((option) => {
+    option.classList.toggle('active', option.dataset.style === style);
+  });
+  mark(current || 'top');
+  box.querySelectorAll('[data-style]').forEach((option) => {
+    option.addEventListener('click', async () => {
+      try {
+        await api('/api/settings/appearance', { method: 'POST', body: JSON.stringify({ cardStyle: option.dataset.style }) });
+        mark(option.dataset.style);
+        if (state.payload) state.payload.cardStyle = option.dataset.style;
+        toast(t('saved'), 'ok');
+      } catch (error) {
+        toast(error.message, 'error');
+      }
+    });
+  });
+}
+
+/* ---------- domains ---------- */
+
+let domainPoll = null;
+
+function wireDomains() {
+  ref('domainAdd').addEventListener('click', async () => {
+    try {
+      const created = await api('/api/domains', {
+        method: 'POST',
+        body: JSON.stringify({ label: ref('domainLabel').value.trim(), url: ref('domainUrl').value.trim() }),
+      });
+      ref('domainLabel').value = '';
+      ref('domainUrl').value = '';
+      if (created.wrongPort) {
+        toast(t('wrongPort', { port: created.wrongPort, hubPort: created.hubPort }), 'error');
+      } else {
+        toast(t('saved'), 'ok');
+      }
+      loadDomains();
+    } catch (error) {
+      toast(error.message, 'error');
+    }
+  });
+  loadDomains();
+}
+
+async function loadDomains() {
+  clearTimeout(domainPoll);
+  const box = ref('domainList');
+  if (!box) return;
+  let data;
+  try {
+    data = await api('/api/domains');
+  } catch (error) {
+    box.innerHTML = `<div class="empty">${escapeHtml(error.message)}</div>`;
+    return;
+  }
+
+  box.innerHTML = `<table class="table">
+    <thead><tr><th>${t('domainName')}</th><th>${t('sslOnHub')}</th><th></th></tr></thead>
+    <tbody>${data.domains.map(domainRowMarkup).join('')}</tbody>
+  </table>`;
+
+  box.querySelectorAll('[data-domain-action]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const domain = data.domains.find((item) => item.id === Number(button.dataset.id));
+      if (!domain) return;
+      if (button.dataset.domainAction === 'ssl') issueSsl(domain);
+      if (button.dataset.domainAction === 'check') checkDomain(domain, button);
+      if (button.dataset.domainAction === 'delete') deleteDomain(domain);
+    });
+  });
+
+  // An issuance runs in the background on the hub; poll until it settles.
+  if (data.domains.some((domain) => domain.issuing) && ref('domainList')) {
+    domainPoll = setTimeout(loadDomains, 3000);
+  }
+}
+
+function certCell(domain) {
+  const cert = domain.cert || {};
+  if (domain.issuing) return `<span class="ov-sub">${t('sslIssuing')}</span>`;
+  if (!cert.source || cert.source === 'none') return '<span class="ov-sub">—</span>';
+  const color = cert.daysLeft < 7 ? 'var(--crit)' : cert.daysLeft <= 30 ? 'var(--warn)' : 'var(--success)';
+  const days = `<b style="color:${color}">${t('daysLeft', { days: Math.max(0, cert.daysLeft) })}</b>`;
+  const until = `<span class="ov-sub" dir="ltr">${formatDateTime(cert.notAfter).split(' ')[0]}</span>`;
+  if (cert.source === 'own') return `${days} ${until}<div class="ov-sub">${t('certOwn')}</div>`;
+  if (cert.matches) return `${days} ${until}<div class="ov-sub">${domain.primary ? t('certAutoRenew') : t('certMain')}</div>`;
+  return `<span style="color:var(--warn)">${t('certNone')}</span><div class="ov-sub">${t('certNoneHint')}</div>`;
+}
+
+function domainRowMarkup(domain) {
+  const own = domain.cert && domain.cert.source === 'own';
+  const why = domain.why ? t(`sslWhy_${domain.why}`, { days: domain.cert ? domain.cert.daysLeft : 0 }) : '';
+  return `<tr>
+    <td>
+      <div style="font-weight:600" dir="auto">${escapeHtml(domain.primary ? t('primaryAddress') : domain.label)}</div>
+      <div class="ov-sub" dir="ltr">${escapeHtml(domain.url)}</div>
+      ${domain.wrongPort ? `<div class="domain-error">${t('wrongPort', { port: domain.wrongPort, hubPort: domain.hubPort })}</div>` : ''}
+    </td>
+    <td>${certCell(domain)}${domain.error ? `<div class="domain-error" dir="ltr">${escapeHtml(domain.error)}</div>` : ''}
+      <div class="ov-sub domain-check" data-check="${domain.id}"></div></td>
+    <td style="text-align:end;white-space:nowrap">
+      ${domain.primary ? '' : `<button class="btn small primary" data-domain-action="ssl" data-id="${domain.id}"${domain.canSsl ? '' : ' disabled'} title="${escapeHtml(why)}">${own ? t('renewSsl') : t('getSsl')}</button>`}
+      <button class="btn small" data-domain-action="check" data-id="${domain.id}">${t('checkDomain')}</button>
+      ${domain.primary ? '' : `<button class="btn small danger" data-domain-action="delete" data-id="${domain.id}">${t('remove')}</button>`}
+    </td>
+  </tr>`;
+}
+
+async function issueSsl(domain) {
+  if (!window.confirm(t('confirmSsl', { host: domain.host }))) return;
+  try {
+    await api(`/api/domains/${domain.id}/ssl`, { method: 'POST' });
+    toast(t('sslStarted'), 'ok');
+  } catch (error) {
+    const key = `sslWhy_${error.message}`;
+    toast(t(key) === key ? error.message : t(key), 'error');
+  }
+  loadDomains();
+}
+
+async function checkDomain(domain, button) {
+  const out = ref('domainList').querySelector(`[data-check="${domain.id}"]`);
+  button.disabled = true;
+  out.textContent = t('checking');
+  try {
+    const result = await api(`/api/domains/${domain.id}/check`, { method: 'POST' });
+    out.style.color = result.ok ? 'var(--success)' : 'var(--crit)';
+    const hint = !result.ok && result.status >= 520 && result.status <= 526 ? t(`cdn${result.status}`) : '';
+    out.textContent = result.ok
+      ? t('checkOk', { ms: result.ms, version: result.version, issuer: result.servedBy || '—', days: result.publicDays })
+      : `${t('checkFail', { error: result.error })}${hint && hint !== `cdn${result.status}` ? ` — ${hint}` : ''}`;
+  } catch (error) {
+    out.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function deleteDomain(domain) {
+  if (!window.confirm(t('confirmDeleteDomain', { name: domain.label }))) return;
+  try {
+    await api(`/api/domains/${domain.id}`, { method: 'DELETE' });
+    loadDomains();
+  } catch (error) {
+    toast(error.message, 'error');
+  }
 }
 
 function wireBackup() {

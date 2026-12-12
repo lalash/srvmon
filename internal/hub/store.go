@@ -40,6 +40,11 @@ type Server struct {
 	// Disabled servers stay registered but drop out of the dashboard, the
 	// alerts and the history until the operator turns them back on.
 	Disabled bool `json:"disabled"`
+	// LastHost is the address the agent's last push was sent to, which tells
+	// which of the hub's domains (direct or a CDN) it reaches the hub through.
+	LastHost string `json:"lastHost"`
+	// Color is the operator's accent for this server, "#rrggbb" or empty.
+	Color string `json:"color"`
 }
 
 // Sample is one persisted history point; percentages are 0-100 and rates are
@@ -103,7 +108,16 @@ CREATE TABLE IF NOT EXISTS servers (
   update_to     TEXT NOT NULL DEFAULT '',
   notes         TEXT NOT NULL DEFAULT '',
   notes_at      INTEGER NOT NULL DEFAULT 0,
-  disabled      INTEGER NOT NULL DEFAULT 0
+  disabled      INTEGER NOT NULL DEFAULT 0,
+  last_host     TEXT NOT NULL DEFAULT '',
+  color         TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS domains (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  label      TEXT NOT NULL,
+  url        TEXT NOT NULL UNIQUE,
+  sort       INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS samples (
   server_id INTEGER NOT NULL,
@@ -164,6 +178,8 @@ func migrate(db *sql.DB) {
 		`ALTER TABLE servers ADD COLUMN notes TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE servers ADD COLUMN notes_at INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE servers ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE servers ADD COLUMN last_host TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE servers ADD COLUMN color TEXT NOT NULL DEFAULT ''`,
 	}
 	for _, statement := range statements {
 		if _, err := db.Exec(statement); err != nil && !strings.Contains(err.Error(), "duplicate column") {
@@ -222,12 +238,12 @@ func InspectBackup(path string) (BackupSummary, error) {
 }
 
 const serverColumns = `id, name, token, tag, sort, created_at, last_seen,
-	hostname, os, arch, kernel, agent_version, ipv4, ipv6, update_to, disabled`
+	hostname, os, arch, kernel, agent_version, ipv4, ipv6, update_to, disabled, last_host, color`
 
 func scanServer(row interface{ Scan(...any) error }) (*Server, error) {
 	var v Server
 	err := row.Scan(&v.ID, &v.Name, &v.Token, &v.Tag, &v.Sort, &v.CreatedAt, &v.LastSeen,
-		&v.Hostname, &v.OS, &v.Arch, &v.Kernel, &v.AgentVersion, &v.IPv4, &v.IPv6, &v.UpdateTo, &v.Disabled)
+		&v.Hostname, &v.OS, &v.Arch, &v.Kernel, &v.AgentVersion, &v.IPv4, &v.IPv6, &v.UpdateTo, &v.Disabled, &v.LastHost, &v.Color)
 	if err != nil {
 		return nil, err
 	}
@@ -379,9 +395,9 @@ func (s *Store) ClearAgentUpdate(id int64) error {
 }
 
 // UpdateServer changes the operator-editable fields.
-func (s *Store) UpdateServer(id int64, name, tag string, sort int, disabled bool) error {
-	_, err := s.db.Exec(`UPDATE servers SET name = ?, tag = ?, sort = ?, disabled = ? WHERE id = ?`,
-		name, tag, sort, disabled, id)
+func (s *Store) UpdateServer(id int64, name, tag string, sort int, disabled bool, color string) error {
+	_, err := s.db.Exec(`UPDATE servers SET name = ?, tag = ?, sort = ?, disabled = ?, color = ? WHERE id = ?`,
+		name, tag, sort, disabled, color, id)
 	return err
 }
 
@@ -407,10 +423,71 @@ func (s *Store) DeleteServer(id int64) error {
 }
 
 // TouchServer records the metadata carried by a snapshot plus the arrival time.
-func (s *Store) TouchServer(id int64, seenAt int64, hostname, os, arch, kernel, agent, ipv4, ipv6 string) error {
+func (s *Store) TouchServer(id int64, seenAt int64, hostname, os, arch, kernel, agent, ipv4, ipv6, via string) error {
 	_, err := s.db.Exec(`UPDATE servers SET last_seen = ?, hostname = ?, os = ?, arch = ?,
-		kernel = ?, agent_version = ?, ipv4 = ?, ipv6 = ? WHERE id = ?`,
-		seenAt, hostname, os, arch, kernel, agent, ipv4, ipv6, id)
+		kernel = ?, agent_version = ?, ipv4 = ?, ipv6 = ?, last_host = ? WHERE id = ?`,
+		seenAt, hostname, os, arch, kernel, agent, ipv4, ipv6, via, id)
+	return err
+}
+
+// Domain is an extra address the hub is reachable at, typically a separate
+// domain proxied through a CDN, offered as an alternative install command.
+type Domain struct {
+	ID        int64  `json:"id"`
+	Label     string `json:"label"`
+	URL       string `json:"url"`
+	Sort      int    `json:"sort"`
+	CreatedAt int64  `json:"createdAt"`
+}
+
+// ListDomains returns the extra domains in display order.
+func (s *Store) ListDomains() ([]Domain, error) {
+	rows, err := s.db.Query(`SELECT id, label, url, sort, created_at FROM domains ORDER BY sort, id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []Domain{}
+	for rows.Next() {
+		var d Domain
+		if err := rows.Scan(&d.ID, &d.Label, &d.URL, &d.Sort, &d.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+// GetDomain looks one extra domain up by id.
+func (s *Store) GetDomain(id int64) (Domain, error) {
+	var d Domain
+	err := s.db.QueryRow(`SELECT id, label, url, sort, created_at FROM domains WHERE id = ?`, id).
+		Scan(&d.ID, &d.Label, &d.URL, &d.Sort, &d.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return d, ErrNotFound
+	}
+	return d, err
+}
+
+// CreateDomain stores an already-validated address.
+func (s *Store) CreateDomain(label, address string) (Domain, error) {
+	res, err := s.db.Exec(`INSERT INTO domains (label, url, sort, created_at)
+		VALUES (?, ?, (SELECT coalesce(max(sort), 0) + 1 FROM domains), ?)`, label, address, time.Now().Unix())
+	if err != nil {
+		return Domain{}, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return Domain{}, err
+	}
+	return s.GetDomain(id)
+}
+
+// DeleteDomain removes an extra domain; agents installed through it keep the
+// address in their own config, so this only stops offering it.
+func (s *Store) DeleteDomain(id int64) error {
+	_, err := s.db.Exec(`DELETE FROM domains WHERE id = ?`, id)
 	return err
 }
 

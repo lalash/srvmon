@@ -49,7 +49,7 @@ func (h *Hub) handleAgentPush(w http.ResponseWriter, r *http.Request) {
 
 	snap := body.Snapshot
 	if err := h.store.TouchServer(server.ID, now.Unix(), snap.Hostname, snap.OS, snap.Arch,
-		snap.Kernel, snap.Agent, snap.PublicIP.IPv4, snap.PublicIP.IPv6); err != nil {
+		snap.Kernel, snap.Agent, snap.PublicIP.IPv4, snap.PublicIP.IPv6, strings.ToLower(r.Host)); err != nil {
 		log.Printf("touch server %d: %v", server.ID, err)
 	}
 

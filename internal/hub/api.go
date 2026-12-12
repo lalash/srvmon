@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -33,6 +34,11 @@ type serverView struct {
 	UninstallCommand string            `json:"uninstallCommand,omitempty"`
 	UpdateTo         string            `json:"updateTo,omitempty"`
 	Disabled         bool              `json:"disabled"`
+	Color            string            `json:"color,omitempty"`
+	InstallOptions   []installOption   `json:"installOptions,omitempty"`
+	LastHost         string            `json:"lastHost,omitempty"`
+	Route            string            `json:"route,omitempty"`
+	RoutePrimary     bool              `json:"routePrimary,omitempty"`
 	Status           *metrics.Snapshot `json:"status,omitempty"`
 	Live             []Sample          `json:"live,omitempty"`
 }
@@ -55,6 +61,7 @@ type dashboardPayload struct {
 	Version      string       `json:"version"`
 	AgentVersion string       `json:"agentVersion"`
 	PushInterval int          `json:"pushInterval"`
+	CardStyle    string       `json:"cardStyle"`
 	Servers      []serverView `json:"servers"`
 	Summary      summary      `json:"summary"`
 }
@@ -71,6 +78,7 @@ func (h *Hub) dashboard(withLive bool) dashboardPayload {
 		Version:      Version,
 		AgentVersion: metrics.AgentVersion,
 		PushInterval: h.cfg.PushInterval,
+		CardStyle:    h.cardStyle(),
 		Servers:      []serverView{},
 	}
 
@@ -134,6 +142,7 @@ func viewOf(srv *Server, now time.Time, offlineAfter int64) serverView {
 		IPv6:         srv.IPv6,
 		UpdateTo:     srv.UpdateTo,
 		Disabled:     srv.Disabled,
+		Color:        srv.Color,
 	}
 }
 
@@ -196,13 +205,17 @@ func (h *Hub) handleListServers(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	offlineAfter := h.offlineAfter()
 	base := h.baseURL(r)
+	addresses := h.addresses(r)
 
 	out := []serverView{}
 	for _, srv := range servers {
 		view := viewOf(srv, now, offlineAfter)
 		view.Token = srv.Token
 		view.InstallCommand = installCommand(base, srv.Token, srv.Name)
+		view.InstallOptions = installOptions(addresses, srv.Token, srv.Name)
 		view.UninstallCommand = uninstallCommand(base)
+		view.LastHost = srv.LastHost
+		view.Route, view.RoutePrimary = routeOf(addresses, srv.LastHost)
 		out = append(out, view)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"servers": out, "baseUrl": base})
@@ -213,6 +226,7 @@ type serverInput struct {
 	Tag      string `json:"tag"`
 	Sort     int    `json:"sort"`
 	Disabled bool   `json:"disabled"`
+	Color    string `json:"color"`
 }
 
 func (h *Hub) handleCreateServer(w http.ResponseWriter, r *http.Request) {
@@ -236,6 +250,7 @@ func (h *Hub) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 	view := viewOf(srv, time.Now(), h.offlineAfter())
 	view.Token = srv.Token
 	view.InstallCommand = installCommand(h.baseURL(r), srv.Token, srv.Name)
+	view.InstallOptions = installOptions(h.addresses(r), srv.Token, srv.Name)
 	view.UninstallCommand = uninstallCommand(h.baseURL(r))
 	writeJSON(w, http.StatusOK, view)
 }
@@ -252,7 +267,7 @@ func (h *Hub) handleUpdateServer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	in := serverInput{Name: srv.Name, Tag: srv.Tag, Sort: srv.Sort, Disabled: srv.Disabled}
+	in := serverInput{Name: srv.Name, Tag: srv.Tag, Sort: srv.Sort, Disabled: srv.Disabled, Color: srv.Color}
 	if err := decodeJSON(r, &in); err != nil {
 		writeJSON(w, http.StatusBadRequest, apiError{Error: err.Error()})
 		return
@@ -262,7 +277,12 @@ func (h *Hub) handleUpdateServer(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, apiError{Error: "name is required"})
 		return
 	}
-	if err := h.store.UpdateServer(id, in.Name, strings.TrimSpace(in.Tag), in.Sort, in.Disabled); err != nil {
+	color, ok := normalizeColor(in.Color)
+	if !ok {
+		writeJSON(w, http.StatusBadRequest, apiError{Error: "color must look like #rrggbb"})
+		return
+	}
+	if err := h.store.UpdateServer(id, in.Name, strings.TrimSpace(in.Tag), in.Sort, in.Disabled, color); err != nil {
 		writeJSON(w, http.StatusInternalServerError, apiError{Error: err.Error()})
 		return
 	}
@@ -329,9 +349,10 @@ func (h *Hub) handleRotateToken(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, apiError{Error: err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{
+	writeJSON(w, http.StatusOK, map[string]any{
 		"token":          token,
 		"installCommand": installCommand(h.baseURL(r), token, srv.Name),
+		"installOptions": installOptions(h.addresses(r), token, srv.Name),
 	})
 }
 
@@ -398,6 +419,18 @@ func installCommand(base, token, name string) string {
 
 func uninstallCommand(base string) string {
 	return fmt.Sprintf("bash <(curl -fsSL %s/install-agent.sh) --uninstall", base)
+}
+
+var hexColor = regexp.MustCompile(`^#[0-9a-f]{6}$`)
+
+// normalizeColor admits only "#rrggbb": the value lands in a style attribute,
+// so anything looser would let a server's settings inject CSS into the panel.
+func normalizeColor(raw string) (string, bool) {
+	color := strings.ToLower(strings.TrimSpace(raw))
+	if color == "" {
+		return "", true
+	}
+	return color, hexColor.MatchString(color)
 }
 
 func pathID(r *http.Request) (int64, error) {

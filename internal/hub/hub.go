@@ -2,9 +2,11 @@ package hub
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"log"
 	"net/http"
+	"path/filepath"
 	"sync"
 	"time"
 )
@@ -33,6 +35,8 @@ type Hub struct {
 	events *eventHub
 	alerts *alertEngine
 	logins *loginLimiter
+	certs  *certStore
+	acme   *acmeRunner
 
 	persistMu   sync.Mutex
 	lastPersist map[int64]int64
@@ -61,6 +65,10 @@ func New(cfg Config, store *Store) *Hub {
 		startedAt:   time.Now(),
 	}
 	h.alerts = newAlertEngine(h)
+	if cfg.CertFile != "" {
+		h.certs = newCertStore(cfg.CertFile, cfg.KeyFile, filepath.Join(filepath.Dir(cfg.DBPath), "certs"))
+	}
+	h.acme = newAcmeRunner()
 	return h
 }
 
@@ -90,8 +98,14 @@ func (h *Hub) Run(ctx context.Context) error {
 	log.Printf("srvmon-hub %s listening on %s://%s", Version, scheme, h.cfg.Addr)
 
 	var err error
-	if h.cfg.CertFile != "" {
-		err = server.ListenAndServeTLS(h.cfg.CertFile, h.cfg.KeyFile)
+	if h.certs != nil {
+		// Loading the main pair up front keeps a broken certificate a startup
+		// error, as it was, rather than a failure on every handshake.
+		if _, err := h.certs.load("", h.cfg.CertFile, h.cfg.KeyFile); err != nil {
+			return err
+		}
+		server.TLSConfig = &tls.Config{GetCertificate: h.certs.getCertificate}
+		err = server.ListenAndServeTLS("", "")
 	} else {
 		err = server.ListenAndServe()
 	}

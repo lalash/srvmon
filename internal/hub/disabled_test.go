@@ -32,7 +32,7 @@ func TestDisabledServerIsKeptOutOfDashboardHistoryAndAlerts(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := store.UpdateServer(srv.ID, srv.Name, "", 0, tc.disabled); err != nil {
+			if err := store.UpdateServer(srv.ID, srv.Name, "", 0, tc.disabled, ""); err != nil {
 				t.Fatal(err)
 			}
 

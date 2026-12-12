@@ -21,7 +21,38 @@ const (
 	keyTelegramToken = "telegram.token"
 	keyTelegramChat  = "telegram.chat"
 	keyBaseURL       = "hub.baseUrl"
+	keyCardStyle     = "ui.cardStyle"
 )
+
+// cardStyles are the ways a server's colour can show on its overview card. The
+// value ends up in a data attribute, so only these names are ever stored.
+var cardStyles = map[string]bool{"top": true, "side": true, "wash": true, "outline": true, "avatar": true, "combo": true}
+
+func (h *Hub) cardStyle() string {
+	if style := h.store.Setting(keyCardStyle, "top"); cardStyles[style] {
+		return style
+	}
+	return "top"
+}
+
+func (h *Hub) handleSaveAppearance(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		CardStyle string `json:"cardStyle"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeJSON(w, http.StatusBadRequest, apiError{Error: err.Error()})
+		return
+	}
+	if !cardStyles[in.CardStyle] {
+		writeJSON(w, http.StatusBadRequest, apiError{Error: "unknown card style"})
+		return
+	}
+	if err := h.store.SetSetting(keyCardStyle, in.CardStyle); err != nil {
+		writeJSON(w, http.StatusInternalServerError, apiError{Error: err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"cardStyle": in.CardStyle})
+}
 
 type settingsPayload struct {
 	AlertsEnabled      bool    `json:"alertsEnabled"`
@@ -34,6 +65,7 @@ type settingsPayload struct {
 	TelegramConfigured bool    `json:"telegramConfigured"`
 	TelegramToken      string  `json:"telegramToken,omitempty"`
 	BaseURL            string  `json:"baseUrl"`
+	CardStyle          string  `json:"cardStyle,omitempty"`
 }
 
 func (h *Hub) handleGetSettings(w http.ResponseWriter, _ *http.Request) {
@@ -47,6 +79,7 @@ func (h *Hub) handleGetSettings(w http.ResponseWriter, _ *http.Request) {
 		TelegramChatID:     h.store.Setting(keyTelegramChat, ""),
 		TelegramConfigured: h.store.Setting(keyTelegramToken, "") != "",
 		BaseURL:            h.store.Setting(keyBaseURL, ""),
+		CardStyle:          h.cardStyle(),
 	})
 }
 

@@ -631,6 +631,353 @@ a {
   overflow: hidden;
   display: flex;
   flex-direction: column;
+  position: relative;
+}
+
+/* The operator's colour is an accent stripe along the top edge only; the card
+   body keeps its normal colours so text and status colours stay readable. */
+.srv-card.has-color::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 4px;
+  background: var(--srv-color);
+}
+
+/* The other card styles, chosen in Settings and set on the grid (and on each
+   preview in Settings) as data-card-style. "top" is the rule above. */
+[data-card-style='side'] .srv-card.has-color::before,
+[data-card-style='combo'] .srv-card.has-color::before {
+  inset: 0 auto 0 auto;
+  inset-inline-start: 0;
+  width: 5px;
+  height: auto;
+}
+
+[data-card-style='combo'] .srv-card.has-color::before {
+  width: 4px;
+}
+
+[data-card-style='combo'] .srv-card.has-color {
+  background-image: linear-gradient(to right, color-mix(in srgb, var(--srv-color) 13%, transparent), transparent 45%);
+}
+
+:root[dir='rtl'] [data-card-style='combo'] .srv-card.has-color {
+  background-image: linear-gradient(to left, color-mix(in srgb, var(--srv-color) 13%, transparent), transparent 45%);
+}
+
+[data-card-style='wash'] .srv-card.has-color {
+  background-image: linear-gradient(to bottom, color-mix(in srgb, var(--srv-color) 22%, transparent), transparent 110px);
+}
+
+[data-card-style='wash'] .srv-card.has-color::before {
+  height: 3px;
+}
+
+[data-card-style='outline'] .srv-card.has-color {
+  box-shadow: inset 0 0 0 1.5px var(--srv-color), 0 0 18px -6px var(--srv-color);
+}
+
+[data-card-style='outline'] .srv-card.has-color::before,
+[data-card-style='avatar'] .srv-card.has-color::before {
+  display: none;
+}
+
+.srv-avatar {
+  display: none;
+}
+
+[data-card-style='avatar'] .srv-card.has-color .srv-avatar {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border-radius: 7px;
+  background: var(--srv-color);
+  color: #fff;
+  font-weight: 700;
+  font-size: 13px;
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.35);
+}
+
+.style-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 12px;
+}
+
+.style-option {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  text-align: center;
+}
+
+.style-option:hover {
+  border-color: var(--text-3);
+}
+
+.style-option.active {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 1px var(--primary);
+}
+
+.style-preview {
+  display: block;
+}
+
+.style-mini {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  height: 74px;
+  padding: 12px 12px 0;
+  cursor: inherit;
+}
+
+.style-mini i {
+  display: block;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--line);
+}
+
+.style-mini i.short {
+  width: 60%;
+}
+
+.style-mini-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.style-mini-head i {
+  flex: 1;
+  height: 8px;
+  background: var(--text-3);
+  opacity: 0.6;
+}
+
+.style-mini .srv-avatar {
+  width: 18px !important;
+  height: 18px !important;
+  font-size: 10px !important;
+  border-radius: 5px !important;
+}
+
+.srv-color-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  margin-inline-end: 7px;
+  vertical-align: middle;
+  flex: none;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.15);
+}
+
+.srv-color-dot[hidden] {
+  display: none;
+}
+
+.color-field-value {
+  margin-inline-start: 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--text-3);
+}
+
+.color-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.color-chip {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.15);
+  transition: transform 0.12s;
+}
+
+.color-chip:hover {
+  transform: scale(1.12);
+}
+
+.color-chip.active {
+  box-shadow: 0 0 0 2px var(--elevated), 0 0 0 4px var(--text);
+}
+
+.color-chip-none {
+  background: repeating-linear-gradient(45deg, var(--line) 0 3px, transparent 3px 6px);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.color-chip-custom {
+  background: conic-gradient(#f44336, #ffeb3b, #4caf50, #00bcd4, #3f51b5, #9c27b0, #f44336);
+}
+
+.cp-pop {
+  position: fixed;
+  z-index: 1000;
+  width: 300px;
+  padding: 14px;
+  border-radius: 8px;
+  background: var(--elevated);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.35);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.cp-top {
+  display: grid;
+  grid-template-columns: 1fr 14px 58px;
+  gap: 12px;
+}
+
+.cp-sv {
+  position: relative;
+  height: 170px;
+  border-radius: 4px;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.cp-sv-white,
+.cp-sv-black {
+  position: absolute;
+  inset: 0;
+  border-radius: 4px;
+}
+
+.cp-sv-white {
+  background: linear-gradient(to right, #fff, rgba(255, 255, 255, 0));
+}
+
+.cp-sv-black {
+  background: linear-gradient(to top, #000, rgba(0, 0, 0, 0));
+}
+
+.cp-knob,
+.cp-hue-knob {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.4);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.cp-hue {
+  position: relative;
+  border-radius: 3px;
+  cursor: ns-resize;
+  touch-action: none;
+  background: linear-gradient(to bottom, #f00 0%, #ff0 17%, #0f0 33%, #0ff 50%, #00f 67%, #f0f 83%, #f00 100%);
+}
+
+.cp-hue-knob {
+  left: 50%;
+}
+
+.cp-rgb {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.cp-rgb label,
+.cp-hex {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--text-3);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.cp-pop input {
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 15px;
+  padding: 2px 0;
+  outline: none;
+}
+
+.cp-pop input:focus {
+  border-bottom-color: var(--primary);
+}
+
+.cp-mid {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 14px 0 12px;
+}
+
+.cp-preview {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  flex: none;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.2);
+}
+
+.cp-hex {
+  flex: 1;
+}
+
+.cp-hex span {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 400;
+}
+
+.cp-swatches {
+  display: grid;
+  grid-template-columns: repeat(10, 1fr);
+  gap: 6px;
+}
+
+.cp-swatch {
+  aspect-ratio: 1;
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+  padding: 0;
+}
+
+.cp-swatch.active {
+  box-shadow: 0 0 0 2px var(--elevated), 0 0 0 4px var(--text);
+}
+
+.cp-foot {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 14px;
 }
 
 .srv-head {
@@ -774,6 +1121,62 @@ a {
 
 .cell-switch {
   width: 1%;
+}
+
+.route-pill {
+  display: inline-block;
+  font-size: 12px;
+  padding: 1px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.route-pill.route-alt {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.domain-add {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+@media (max-width: 640px) {
+  .domain-add {
+    grid-template-columns: 1fr;
+  }
+}
+
+.domain-error {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--crit);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.domain-check:not(:empty) {
+  margin-top: 6px;
+}
+
+.install-option {
+  margin-bottom: 14px;
+}
+
+.install-option-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.install-option-head .btn {
+  margin-inline-start: auto;
 }
 
 /* — controls — */
@@ -1048,6 +1451,9 @@ textarea.input {
   overflow-x: auto;
   white-space: pre;
   color: var(--text-2);
+  /* Commands read left to right even on a Persian page, from their start. */
+  direction: ltr;
+  text-align: left;
 }
 
 .section-title {

@@ -481,7 +481,10 @@ ExecStart=/usr/local/bin/srvmon-hub
 Restart=always
 RestartSec=5
 NoNewPrivileges=true
-ProtectHome=true
+# Home directories stay hidden except acme.sh's, which the panel's "Get SSL"
+# button runs; the leading "-" skips the mount on hubs without acme.sh.
+ProtectHome=tmpfs
+BindPaths=-/root/.acme.sh
 ProtectSystem=full
 ReadWritePaths=$DATA_DIR
 UMask=0077
