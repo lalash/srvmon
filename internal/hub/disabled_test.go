@@ -67,3 +67,47 @@ func TestDisabledServerIsKeptOutOfDashboardHistoryAndAlerts(t *testing.T) {
 		})
 	}
 }
+
+func TestRestartDoesNotReannounceOfflineServers(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "hub.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	srv, err := store.CreateServer("long-gone", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.TouchServer(srv.ID, 1000, "", "", "", "", "", "", "", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	countOffline := func() int {
+		events, err := store.AlertEvents(100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, e := range events {
+			if e.Kind == "offline" && e.State == "firing" {
+				n++
+			}
+		}
+		return n
+	}
+
+	first := New(Config{}, store)
+	first.alerts.restoreOffline()
+	first.alerts.checkOffline()
+	if got := countOffline(); got != 1 {
+		t.Fatalf("first run announced %d times, want 1", got)
+	}
+
+	restarted := New(Config{}, store)
+	restarted.alerts.restoreOffline()
+	restarted.alerts.checkOffline()
+	if got := countOffline(); got != 1 {
+		t.Errorf("after a restart the alert was sent %d times in total, want still 1", got)
+	}
+}

@@ -584,6 +584,28 @@ func (s *Store) AlertEvents(limit int) ([]AlertEvent, error) {
 	return out, rows.Err()
 }
 
+// OfflineAnnounced lists servers whose latest offline event is a firing one,
+// i.e. that were reported down and never reported back.
+func (s *Store) OfflineAnnounced() (map[int64]bool, error) {
+	rows, err := s.db.Query(`SELECT server_id FROM alert_events e
+		WHERE kind = 'offline' AND state = 'firing' AND id = (
+			SELECT max(id) FROM alert_events WHERE server_id = e.server_id AND kind = 'offline')`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := map[int64]bool{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
+}
+
 // PruneAlertEvents keeps the events table from growing without bound.
 func (s *Store) PruneAlertEvents(keep int) error {
 	_, err := s.db.Exec(`DELETE FROM alert_events WHERE id NOT IN
