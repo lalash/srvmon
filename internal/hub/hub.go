@@ -12,7 +12,7 @@ import (
 )
 
 // Version is reported by the dashboard and the /api/health endpoint.
-const Version = "1.5.0"
+const Version = "1.6.0"
 
 // Config is the hub's runtime configuration, assembled by cmd/hub.
 type Config struct {
