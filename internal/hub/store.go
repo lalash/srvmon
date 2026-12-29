@@ -584,32 +584,35 @@ func (s *Store) AlertEvents(limit int) ([]AlertEvent, error) {
 	return out, rows.Err()
 }
 
-// OfflineAnnounced lists servers whose latest offline event is a firing one,
-// i.e. that were reported down and never reported back.
-func (s *Store) OfflineAnnounced() (map[int64]bool, error) {
-	rows, err := s.db.Query(`SELECT server_id FROM alert_events e
-		WHERE kind = 'offline' AND state = 'firing' AND id = (
-			SELECT max(id) FROM alert_events WHERE server_id = e.server_id AND kind = 'offline')`)
+// FiringAlerts lists, per server, the kinds of alert whose latest event is a
+// firing one, i.e. that were announced and have not cleared since.
+func (s *Store) FiringAlerts() (map[int64][]string, error) {
+	rows, err := s.db.Query(`SELECT server_id, kind FROM alert_events
+		WHERE state = 'firing' AND id IN (SELECT max(id) FROM alert_events GROUP BY server_id, kind)`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	out := map[int64]bool{}
+	out := map[int64][]string{}
 	for rows.Next() {
 		var id int64
-		if err := rows.Scan(&id); err != nil {
+		var kind string
+		if err := rows.Scan(&id, &kind); err != nil {
 			return nil, err
 		}
-		out[id] = true
+		out[id] = append(out[id], kind)
 	}
 	return out, rows.Err()
 }
 
 // PruneAlertEvents keeps the events table from growing without bound.
 func (s *Store) PruneAlertEvents(keep int) error {
-	_, err := s.db.Exec(`DELETE FROM alert_events WHERE id NOT IN
-		(SELECT id FROM alert_events ORDER BY id DESC LIMIT ?)`, keep)
+	// Each server's latest event of every kind outlives the limit: FiringAlerts
+	// reads it after a restart to know what was already announced.
+	_, err := s.db.Exec(`DELETE FROM alert_events
+		WHERE id NOT IN (SELECT id FROM alert_events ORDER BY id DESC LIMIT ?)
+		AND id NOT IN (SELECT max(id) FROM alert_events GROUP BY server_id, kind)`, keep)
 	return err
 }
 

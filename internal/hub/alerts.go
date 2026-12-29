@@ -109,7 +109,7 @@ func (a *alertEngine) observe(server *Server, snap *metrics.Snapshot, now time.T
 // run watches for silence. Usage alerts ride on incoming pushes; an offline
 // server by definition sends none, so it needs a timer of its own.
 func (a *alertEngine) run(ctx context.Context) {
-	a.restoreOffline()
+	a.restore()
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
 
@@ -123,17 +123,24 @@ func (a *alertEngine) run(ctx context.Context) {
 	}
 }
 
-// restoreOffline reloads which servers were already announced as down. The
-// state lives in memory, so without this every restart re-sent the same alert.
-func (a *alertEngine) restoreOffline() {
-	announced, err := a.hub.store.OfflineAnnounced()
+// restore reloads which alerts were already announced. The state lives in
+// memory, so without this every restart sent the same alerts again.
+func (a *alertEngine) restore() {
+	firing, err := a.hub.store.FiringAlerts()
 	if err != nil {
 		log.Printf("restore alert state: %v", err)
 		return
 	}
 	a.mu.Lock()
-	for id := range announced {
-		a.stateFor(id).offline = true
+	for id, kinds := range firing {
+		st := a.stateFor(id)
+		for _, kind := range kinds {
+			if kind == "offline" {
+				st.offline = true
+			} else {
+				st.firing[kind] = true
+			}
+		}
 	}
 	a.mu.Unlock()
 }
