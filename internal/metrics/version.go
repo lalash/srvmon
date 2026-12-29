@@ -8,4 +8,4 @@ package metrics
 // dashboard-only release, so the panel would offer to replace a binary on every
 // monitored host for a change that never touched it — the riskiest operation in
 // the system, for nothing.
-const AgentVersion = "1.1.0"
+const AgentVersion = "1.2.0"

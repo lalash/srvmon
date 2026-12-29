@@ -611,6 +611,12 @@ function mountDetail() {
         <div style="height:var(--ov-pad)"></div>
       </div>
     </div>
+    <div class="card card-pad" data-ref="flowCard">
+      <h2 class="section-title">${t('flows')}</h2>
+      <p class="section-sub">${t('flowsSub')}</p>
+      <div class="table-scroll" data-ref="flowBox"><div class="empty">…</div></div>
+      <button class="btn ghost small" data-ref="flowMore" hidden></button>
+    </div>
     <div class="card">
       <div class="ov-strip-grid">
         <div class="ov-strip-cell">
@@ -663,6 +669,23 @@ function mountDetail() {
     state.showIp = !state.showIp;
     ref('ipBox').classList.toggle('ip-hidden', !state.showIp);
     ref('ipToggle').innerHTML = state.showIp ? icons.eye : icons.eyeOff;
+  });
+  flowState = newFlowState();
+  ref('flowBox').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-sort]');
+    if (!button) return;
+    const { column, desc } = flowSort();
+    const next = button.dataset.sort;
+    // Numbers are first wanted largest-first, names and ports smallest-first.
+    const nextDesc = next === column ? !desc : FLOW_LIVE_COLUMNS.includes(next);
+    localStorage.setItem(FLOW_SORT_KEY, `${next}:${nextDesc ? 'desc' : 'asc'}`);
+    flowState.sortedAt = 0;
+    paintFlows();
+  });
+  ref('flowMore').addEventListener('click', () => {
+    flowState.all = !flowState.all;
+    flowState.sortedAt = 0;
+    paintFlows();
   });
   ref('ranges').addEventListener('click', (event) => {
     const button = event.target.closest('button[data-range]');
@@ -827,6 +850,209 @@ function updateDetail() {
   setText('cpuSpec', status ? `${coreFormat(status.cpuCores)} · ${cpuSpeedFormat(status.cpuSpeedMhz)}` : '—');
   setText('ipv4', server.ipv4 || '—');
   setText('ipv6', server.ipv6 || '');
+  loadFlows(server.id);
+}
+
+/* ---------- traffic per port ---------- */
+
+const FLOW_RESORT_MS = 10000;
+const FLOW_QUIET = 1024;
+const FLOW_SORT_KEY = 'srvmon-flow-sort';
+const FLOW_COLUMNS = [
+  ['port', 'port'], ['prog', 'program'], ['peer', 'flowPeer'],
+  ['conns', 'connections'], ['down', 'download'], ['up', 'upload'],
+];
+// Columns whose values change every tick; the others give rows a fixed place.
+const FLOW_LIVE_COLUMNS = ['conns', 'down', 'up'];
+
+function newFlowState() {
+  return { drawn: null, sortedAt: 0, all: false, busy: false, seen: new Set() };
+}
+
+let flowState = newFlowState();
+
+function flowSort() {
+  const [column, direction] = (localStorage.getItem(FLOW_SORT_KEY) || '').split(':');
+  if (!FLOW_COLUMNS.some(([key]) => key === column)) return { column: 'port', desc: false };
+  return { column, desc: direction === 'desc' };
+}
+
+function sortFlows(flows) {
+  const { column, desc } = flowSort();
+  const peer = (flow) => flow.name || flow.ip || '';
+  const byPlace = (a, b) => a.dir.localeCompare(b.dir) || (a.port || 0) - (b.port || 0) ||
+    peer(a).localeCompare(peer(b)) || (a.ip || '').localeCompare(b.ip || '');
+  const compare = {
+    port: byPlace,
+    prog: (a, b) => (a.prog || '').localeCompare(b.prog || ''),
+    peer: (a, b) => peer(a).localeCompare(peer(b)),
+  }[column] || ((a, b) => a[column] - b[column]);
+  return [...flows].sort((a, b) => (desc ? -compare(a, b) : compare(a, b)) || byPlace(a, b));
+}
+
+async function loadFlows(id) {
+  const current = flowState;
+  if (current.busy) return;
+  current.busy = true;
+  try {
+    const data = await api(`/api/servers/${id}/flows`);
+    if (current !== flowState) return; // another server's page was opened meanwhile
+    current.supported = data.supported;
+    current.flows = data.flows;
+    paintFlows();
+  } catch {
+    /* the next tick retries */
+  } finally {
+    current.busy = false;
+  }
+}
+
+function flowKey(flow) {
+  return `${flow.dir}-${flow.port || 0}-${flow.ip || ''}`;
+}
+
+// What the network card moved beyond the TCP connections listed: UDP, traffic
+// forwarded by the kernel, and packet headers.
+function flowRest(flows) {
+  const server = serverById(state.route.id);
+  const net = server && server.status && server.status.netIO;
+  if (!net) return null;
+  const sum = (key) => flows.reduce((total, flow) => total + flow[key], 0);
+  return { dir: 'rest', up: Math.max(0, net.up - sum('up')), down: Math.max(0, net.down - sum('down')) };
+}
+
+function paintFlows() {
+  const box = ref('flowBox');
+  if (!box) return;
+  const flows = flowState.flows || [];
+  if (!flows.length) {
+    flowState.drawn = null;
+    ref('flowMore').hidden = true;
+    const text = t(flowState.supported ? 'flowsWaiting' : 'flowsUnsupported');
+    if (box.textContent !== text) box.innerHTML = `<div class="empty">${text}</div>`;
+    return;
+  }
+
+  // A row that has been busy stays listed while the page is open; dropping it
+  // the moment it pauses would make the table jump.
+  for (const flow of flows) {
+    if (!flow.ip || flow.up + flow.down >= FLOW_QUIET) flowState.seen.add(flowKey(flow));
+  }
+  const sort = flowSort();
+  const quiet = flows.filter((flow) => !flowState.seen.has(flowKey(flow))).length;
+  const shown = sortFlows(flowState.all ? flows : flows.filter((flow) => flowState.seen.has(flowKey(flow))));
+  const keys = shown.map(flowKey);
+
+  // Redrawn only when rows come, go or change order, so an address can be
+  // selected and copied. Sorting by a live number settles for a few seconds.
+  const drawn = flowState.drawn;
+  const sameRows = drawn && [...drawn].sort().join() === [...keys].sort().join();
+  const settling = FLOW_LIVE_COLUMNS.includes(sort.column) && Date.now() - flowState.sortedAt < FLOW_RESORT_MS;
+  const selection = window.getSelection();
+  const selecting = selection && !selection.isCollapsed && box.contains(selection.anchorNode);
+  if (!drawn || flowState.sortedAt === 0 || (!selecting && !(sameRows && (settling || drawn.join() === keys.join())))) {
+    flowState.sortedAt = Date.now();
+    flowState.drawn = keys;
+    const heads = FLOW_COLUMNS.map(([key, label]) => {
+      const active = key === sort.column;
+      return `<th aria-sort="${active ? (sort.desc ? 'descending' : 'ascending') : 'none'}">
+        <button class="th-sort${active ? ' active' : ''}" data-sort="${key}">${t(label)}<span>${active ? (sort.desc ? '▼' : '▲') : '↕'}</span></button></th>`;
+    }).join('');
+    box.innerHTML = `<table class="table flow-table"><thead><tr>${heads}</tr></thead>
+      <tbody>${shown.map(flowRowMarkup).join('')}${flowRowMarkup({ dir: 'rest' })}</tbody></table>`;
+  }
+  const more = ref('flowMore');
+  more.hidden = !quiet;
+  const moreText = flowState.all ? t('flowsLess') : t('flowsMore', { count: quiet });
+  if (more.textContent !== moreText) more.textContent = moreText;
+
+  const colors = (state.payload && state.payload.flowColors) || {};
+  for (const [name, color] of [['--flow-in', colors.in], ['--flow-out', colors.out]]) {
+    box.style.setProperty(name, color || 'transparent');
+  }
+
+  const byKey = new Map(flows.map((flow) => [flowKey(flow), flow]));
+  byKey.set('rest', flowRest(flows));
+  box.querySelectorAll('tr[data-flow]').forEach((row) => {
+    const flow = byKey.get(row.dataset.flow);
+    const cells = {
+      conns: flow && flow.conns != null ? String(flow.conns) : '—',
+      down: speedFormat(flow ? flow.down : 0),
+      up: speedFormat(flow ? flow.up : 0),
+      users: flow && flow.ips ? t('flowIps', { count: flow.ips }) : null,
+    };
+    for (const [name, text] of Object.entries(cells)) {
+      const cell = row.querySelector(`[data-cell="${name}"]`);
+      if (cell && text != null && cell.textContent !== text) cell.textContent = text;
+    }
+  });
+}
+
+function flowPeerMarkup(flow) {
+  if (flow.dir === 'rest') return `<b>${t('flowRest')}</b><div class="ov-sub">${t('flowRestSub')}</div>`;
+  if (!flow.ip) {
+    const label = flow.dir === 'in' ? t('flowUsers') : t('flowInternet');
+    return `<b>${label}</b><div class="ov-sub" data-cell="users"></div>`;
+  }
+  const name = flow.name ? escapeHtml(flow.name) : t('flowPrivate');
+  return `<b dir="auto">${name}</b><div class="ov-mono flow-ip" dir="ltr">${escapeHtml(flow.ip)}</div>`;
+}
+
+function flowRowMarkup(flow) {
+  const label = { in: t('flowIn'), out: t('flowOut') }[flow.dir];
+  return `<tr data-flow="${flow.dir === 'rest' ? 'rest' : flowKey(flow)}" data-dir="${flow.dir}">
+    <td><span class="flow-port">${flow.port || (label ? '' : '—')}</span>${label ? `<span class="flow-dir">${label}</span>` : ''}</td>
+    <td dir="ltr" class="flow-prog">${escapeHtml(flow.prog || '—')}</td>
+    <td>${flowPeerMarkup(flow)}</td>
+    <td data-cell="conns"></td>
+    <td class="flow-rate" dir="ltr" data-cell="down"></td>
+    <td class="flow-rate" dir="ltr" data-cell="up"></td>
+  </tr>`;
+}
+
+/* ---------- named addresses ---------- */
+
+function wirePeers() {
+  ref('peerAdd').addEventListener('click', async () => {
+    try {
+      await api('/api/peers', {
+        method: 'POST',
+        body: JSON.stringify({ ip: ref('peerIp').value.trim(), name: ref('peerName').value.trim() }),
+      });
+      ref('peerIp').value = '';
+      ref('peerName').value = '';
+      toast(t('saved'), 'ok');
+      loadPeers();
+    } catch (error) {
+      toast(error.message, 'error');
+    }
+  });
+  loadPeers();
+}
+
+async function loadPeers() {
+  const box = ref('peerList');
+  if (!box) return;
+  try {
+    const { peers } = await api('/api/peers');
+    box.innerHTML = peers.length ? `<table class="table"><tbody>${peers.map((peer) => `<tr>
+      <td dir="auto"><b>${escapeHtml(peer.name)}</b></td>
+      <td dir="ltr" class="ov-mono">${escapeHtml(peer.ip)}</td>
+      <td style="text-align:end"><button class="btn small danger" data-peer="${escapeHtml(peer.ip)}">${t('remove')}</button></td>
+    </tr>`).join('')}</tbody></table>` : `<div class="empty">${t('noPeers')}</div>`;
+  } catch (error) {
+    box.innerHTML = `<div class="empty">${escapeHtml(error.message)}</div>`;
+  }
+  box.querySelectorAll('[data-peer]').forEach((button) => {
+    button.addEventListener('click', async () => {
+      try {
+        await api(`/api/peers/${encodeURIComponent(button.dataset.peer)}`, { method: 'DELETE' });
+        loadPeers();
+      } catch (error) {
+        toast(error.message, 'error');
+      }
+    });
+  });
 }
 
 /* ---------- server notes ---------- */
@@ -977,7 +1203,8 @@ async function mountServers() {
     <div class="ov-bar">
       <h1 class="ov-title">${t('servers')}</h1>
       <div class="ov-bar-actions">
-        <button class="btn" data-ref="updateAll">${icons.refresh} ${t('updateAllAgents')}</button>
+        <span class="ov-sub" data-ref="agentSummary"></span>
+        <button class="btn" data-ref="updateAll" disabled>${icons.refresh} <span data-ref="updateAllText">${t('updateAllAgents')}</span></button>
         <button class="btn primary" data-ref="add">${icons.plus} ${t('addServer')}</button>
       </div>
     </div>
@@ -1002,6 +1229,7 @@ async function refreshServersTable() {
     return;
   }
 
+  updateAgentSummary(data.servers);
   if (!data.servers.length) {
     box.innerHTML = `<div class="empty">${t('noServers')}</div>`;
     return;
@@ -1021,6 +1249,7 @@ async function refreshServersTable() {
       const server = data.servers.find((item) => item.id === id);
       if (!server) return;
       if (button.dataset.action === 'agentUpdate') requestAgentUpdate(server.id, server.name);
+      if (button.dataset.action === 'agentManual') showManualUpdate(server);
       if (button.dataset.action === 'edit') editServerDialog(server);
       if (button.dataset.action === 'install') showInstallDialog(server);
       if (button.dataset.action === 'rotate') rotateToken(server);
@@ -1042,18 +1271,54 @@ function shippedAgentVersion() {
   return (state.payload && state.payload.agentVersion) || '';
 }
 
+let agentPoll = null;
+
+function updateAgentSummary(servers) {
+  const latest = shippedAgentVersion();
+  const waiting = servers.filter((server) => server.updateTo).length;
+  const old = servers.filter((server) => latest && server.agentVersion && server.agentVersion !== latest && !server.updateTo && !server.manualUpdate).length;
+  const manual = servers.filter((server) => latest && server.agentVersion && server.agentVersion !== latest && server.manualUpdate && !server.disabled).length;
+  let text = '';
+  if (latest) text = `${t('latestAgent')} ${latest} · ${old || waiting || manual ? '' : t('allAgentsCurrent')}`;
+  text += [
+    old && t('agentsBehind', { count: old }),
+    waiting && t('agentsUpdating', { count: waiting }),
+    manual && t('agentsManual', { count: manual }),
+  ].filter(Boolean).join(' · ');
+  setText('agentSummary', text);
+  setText('updateAllText', old ? `${t('updateAllAgents')} (${old})` : t('updateAllAgents'));
+  const button = ref('updateAll');
+  if (button) button.disabled = !old;
+
+  // Follow a running rollout, but never redraw the table under a selection.
+  clearTimeout(agentPoll);
+  if (waiting) {
+    const again = () => {
+      if (!ref('agentSummary')) return;
+      if (window.getSelection().isCollapsed) refreshServersTable();
+      else agentPoll = setTimeout(again, 4000);
+    };
+    agentPoll = setTimeout(again, 4000);
+  }
+}
+
 function agentCell(server) {
   const current = server.agentVersion || '—';
   if (server.updateTo) {
-    return `<span class="pill" style="color:var(--warn)"><span class="dot"></span>${t('updating')} ${escapeHtml(server.updateTo)}</span>`;
+    return `<span class="pill" style="color:var(--warn)"><span class="dot"></span>${server.online ? t('updating') : t('updateWhenOnline')} ${escapeHtml(server.updateTo)}</span>`;
   }
   const hub = shippedAgentVersion();
-  if (!hub || !server.agentVersion || server.agentVersion === hub) {
-    return escapeHtml(current);
+  if (!hub || !server.agentVersion) return escapeHtml(current);
+  if (server.agentVersion === hub) {
+    return `${escapeHtml(current)} <span class="agent-ok">✓ ${t('upToDate')}</span>`;
+  }
+  if (server.manualUpdate) {
+    return `${escapeHtml(current)}
+    <button class="btn small" data-action="agentManual" data-id="${server.id}">${t('updateByHand')}</button>`;
   }
   return `${escapeHtml(current)}
     <button class="btn small" data-action="agentUpdate" data-id="${server.id}" title="${t('updateTo', { version: hub })}">
-      ${icons.refresh} ${hub}
+      ${icons.refresh} ${t('updateAgent')} ${hub}
     </button>`;
 }
 
@@ -1166,6 +1431,20 @@ async function requestAgentUpdate(id, name) {
   } catch (error) {
     toast(error.message, 'error');
   }
+}
+
+function showManualUpdate(server) {
+  const mask = openModal(`
+    <h3>${t('manualTitle')}</h3>
+    <p class="section-sub">${t('manualSub')}</p>
+    <p dir="ltr"><b>${escapeHtml(server.name)}</b> <span class="ov-mono">${escapeHtml(server.ipv4 || '')}</span></p>
+    <div class="code">srvmon update</div>
+    <div class="modal-foot">
+      <button class="btn" data-ref="copy">${icons.copy} ${t('copy')}</button>
+      <button class="btn primary" data-ref="close">${t('close')}</button>
+    </div>`);
+  ref('copy', mask).addEventListener('click', () => copyText('srvmon update'));
+  ref('close', mask).addEventListener('click', () => mask.remove());
 }
 
 function editServerDialog(server, onSaved = refreshServersTable) {
@@ -1433,6 +1712,19 @@ async function mountSettings() {
     </div>
 
     <div class="card card-pad">
+      <h2 class="section-title">${t('flowColors')}</h2>
+      <p class="section-sub">${t('flowColorsSub')}</p>
+      <div class="flow-colors">
+        ${['in', 'out'].map((dir) => `<div class="flow-color">
+          <button type="button" class="color-chip" data-flow-color="${dir}" aria-label="${t(dir === 'in' ? 'flowInRows' : 'flowOutRows')}"></button>
+          <span>${t(dir === 'in' ? 'flowInRows' : 'flowOutRows')}</span>
+          <span class="ov-sub" dir="ltr" data-ref="flowColorText_${dir}"></span>
+        </div>`).join('')}
+        <button class="btn small" data-ref="flowColorReset">${t('resetColors')}</button>
+      </div>
+    </div>
+
+    <div class="card card-pad">
       <h2 class="section-title">${t('domains')}</h2>
       <p class="section-sub">${t('domainsSub')}</p>
       <div class="table-scroll" data-ref="domainList"><div class="empty">…</div></div>
@@ -1442,6 +1734,17 @@ async function mountSettings() {
         <button class="btn primary" data-ref="domainAdd">${icons.plus} ${t('addDomain')}</button>
       </div>
       <p class="hint" style="margin-top:10px">${t('domainsHint')}</p>
+    </div>
+
+    <div class="card card-pad">
+      <h2 class="section-title">${t('peers')}</h2>
+      <p class="section-sub">${t('peersSub')}</p>
+      <div class="table-scroll" data-ref="peerList"><div class="empty">…</div></div>
+      <div class="domain-add">
+        <input class="input" data-ref="peerName" dir="auto" placeholder="${t('peerNamePlaceholder')}">
+        <input class="input" data-ref="peerIp" dir="ltr" placeholder="203.0.113.10">
+        <button class="btn primary" data-ref="peerAdd">${icons.plus} ${t('addPeer')}</button>
+      </div>
     </div>
 
     <div class="card card-pad">
@@ -1505,7 +1808,9 @@ async function mountSettings() {
   ref('saveAccount').addEventListener('click', saveAccount);
   wireBackup();
   wireDomains();
+  wirePeers();
   wireCardStyles(settingsStyle);
+  wireFlowColors();
 }
 
 const CARD_STYLES = ['top', 'side', 'wash', 'outline', 'avatar', 'combo'];
@@ -1528,6 +1833,50 @@ function wireCardStyles(current) {
       }
     });
   });
+}
+
+const FLOW_COLORS = { in: '#4caf50', out: '#f44336' };
+
+function wireFlowColors() {
+  const colors = { ...FLOW_COLORS, ...((state.payload && state.payload.flowColors) || {}) };
+  const show = () => {
+    for (const dir of ['in', 'out']) {
+      const chip = view.querySelector(`[data-flow-color="${dir}"]`);
+      if (!chip) return;
+      chip.classList.toggle('color-chip-none', !colors[dir]);
+      chip.style.background = colors[dir] || '';
+      setText(`flowColorText_${dir}`, colors[dir] || t('noColor'));
+    }
+  };
+  let saving = null;
+  const save = () => {
+    show();
+    if (state.payload) state.payload.flowColors = { ...colors };
+    // Dragging in the picker reports every step; only where it stops is saved.
+    clearTimeout(saving);
+    saving = setTimeout(async () => {
+      try {
+        await api('/api/settings/appearance', { method: 'POST', body: JSON.stringify({ flowColors: colors }) });
+        toast(t('saved'), 'ok');
+      } catch (error) {
+        toast(error.message, 'error');
+      }
+    }, 600);
+  };
+  view.querySelectorAll('[data-flow-color]').forEach((chip) => {
+    const dir = chip.dataset.flowColor;
+    chip.addEventListener('click', () => {
+      openColorPicker(chip, colors[dir], { none: t('noColor'), done: t('done') }, (value) => {
+        colors[dir] = value;
+        save();
+      });
+    });
+  });
+  ref('flowColorReset').addEventListener('click', () => {
+    Object.assign(colors, FLOW_COLORS);
+    save();
+  });
+  show();
 }
 
 /* ---------- domains ---------- */

@@ -69,6 +69,10 @@ architecture and CPU model.
 - **Per-server detail** — the full overview layout: CPU / memory / swap /
   storage tiles, a throughput chart with tooltips, a connections chart, and a
   system strip. Range selector: live, 1h, 6h, 24h, 7d, 30d.
+- **Traffic by port** — live TCP traffic on each port of a server: the program
+  behind it, and which of your other servers it comes from or goes to. Tunnel
+  ends without an agent can be named in Settings. Direct users are only counted;
+  their addresses never leave the server they connect to.
 - **History** — one point persisted per server every 30s, kept 8 days by
   default, averaged into buckets when charted.
 - **Alerts** — CPU / memory / disk thresholds with a sustain count to filter
@@ -239,6 +243,11 @@ entries are hidden, and `update` re-fetches from the hub it reports to. On the
 hub, `update` rebuilds from GitHub with the settings already in
 `/etc/srvmon/hub.conf`, so it never re-asks the install questions.
 
+Agents can also be updated from the dashboard, one by one or all together (five
+at a time). Agents installed before 1.2.0 run as a service that cannot replace
+its own binary: run `srvmon update` on those servers once, and they update from
+the dashboard from then on.
+
 The uninstall command is also shown in the dashboard, next to each server's
 install command.
 
@@ -294,6 +303,10 @@ Operator API (session cookie):
 | PATCH/DELETE | `/api/servers/{id}` | rename / delete |
 | POST | `/api/servers/{id}/token` | rotate the agent token |
 | GET | `/api/servers/{id}/history?range=1h` | bucketed history |
+| POST | `/api/servers/{id}/update` | update the agent (`all` for every one that can) |
+| GET | `/api/servers/{id}/flows` | live traffic by port |
+| GET/POST | `/api/peers` | named addresses: list / save |
+| DELETE | `/api/peers/{ip}` | forget a named address |
 | GET/POST | `/api/settings` | alert and Telegram configuration |
 | POST | `/api/settings/telegram/test` | send a test message |
 | GET | `/api/alerts` | alert event log |

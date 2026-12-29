@@ -28,6 +28,7 @@ func (h *Hub) Handler() http.Handler {
 	mux.HandleFunc("POST /api/servers/{id}/token", h.requireAuth(h.handleRotateToken))
 	mux.HandleFunc("POST /api/servers/{id}/update", h.requireAuth(h.handleAgentUpdate))
 	mux.HandleFunc("GET /api/servers/{id}/history", h.requireAuth(h.handleHistory))
+	mux.HandleFunc("GET /api/servers/{id}/flows", h.requireAuth(h.handleFlows))
 	mux.HandleFunc("GET /api/servers/{id}/note", h.requireAuth(h.handleGetNote))
 	mux.HandleFunc("PUT /api/servers/{id}/note", h.requireAuth(h.handleSaveNote))
 	mux.HandleFunc("GET /api/notes/search", h.requireAuth(h.handleSearchNotes))
@@ -42,6 +43,9 @@ func (h *Hub) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/domains/{id}", h.requireAuth(h.handleDeleteDomain))
 	mux.HandleFunc("POST /api/domains/{id}/ssl", h.requireAuth(h.handleIssueSSL))
 	mux.HandleFunc("POST /api/domains/{id}/check", h.requireAuth(h.handleCheckDomain))
+	mux.HandleFunc("GET /api/peers", h.requireAuth(h.handleListPeers))
+	mux.HandleFunc("POST /api/peers", h.requireAuth(h.handleSavePeer))
+	mux.HandleFunc("DELETE /api/peers/{ip}", h.requireAuth(h.handleDeletePeer))
 	mux.HandleFunc("GET /api/backup", h.requireAuth(h.handleBackup))
 	mux.HandleFunc("POST /api/restore", h.requireAuth(h.handleRestore))
 

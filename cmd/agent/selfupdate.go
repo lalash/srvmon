@@ -14,6 +14,10 @@ import (
 	"time"
 )
 
+// downloadTimeout stays under the hub's default offline threshold, because the
+// agent does not report while it downloads.
+const downloadTimeout = 80 * time.Second
+
 func newTimeout(d time.Duration) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), d)
 }
@@ -65,8 +69,30 @@ func selfUpdate(client *http.Client, hub, want string) error {
 	return nil
 }
 
+// canSelfUpdate tells whether the running binary can be replaced. Services
+// installed before 1.2.0 see /usr read-only, and only a reinstall changes that.
+func canSelfUpdate() bool {
+	self, err := os.Executable()
+	if err != nil {
+		return false
+	}
+	if self, err = filepath.EvalSymlinks(self); err != nil {
+		return false
+	}
+	probe, err := os.CreateTemp(filepath.Dir(self), ".srvmon-probe-*")
+	if err != nil {
+		return false
+	}
+	probe.Close()
+	return os.Remove(probe.Name()) == nil
+}
+
 func download(client *http.Client, url, dest string) error {
-	resp, err := client.Get(url)
+	// Pushes give up after seconds, but the binary is megabytes and some hosts
+	// reach the hub over a slow link.
+	slow := *client
+	slow.Timeout = downloadTimeout
+	resp, err := slow.Get(url)
 	if err != nil {
 		return fmt.Errorf("download %s: %w", url, err)
 	}

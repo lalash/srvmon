@@ -22,7 +22,26 @@ const (
 	keyTelegramChat  = "telegram.chat"
 	keyBaseURL       = "hub.baseUrl"
 	keyCardStyle     = "ui.cardStyle"
+	keyFlowIn        = "ui.flowIn"
+	keyFlowOut       = "ui.flowOut"
 )
+
+// flowColors tint the rows of the traffic table by direction; an empty colour
+// means no tint.
+type flowColors struct {
+	In  string `json:"in"`
+	Out string `json:"out"`
+}
+
+func (h *Hub) flowColors() flowColors {
+	pick := func(key, fallback string) string {
+		if color, ok := normalizeColor(h.store.Setting(key, fallback)); ok {
+			return color
+		}
+		return fallback
+	}
+	return flowColors{In: pick(keyFlowIn, "#4caf50"), Out: pick(keyFlowOut, "#f44336")}
+}
 
 // cardStyles are the ways a server's colour can show on its overview card. The
 // value ends up in a data attribute, so only these names are ever stored.
@@ -37,21 +56,37 @@ func (h *Hub) cardStyle() string {
 
 func (h *Hub) handleSaveAppearance(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		CardStyle string `json:"cardStyle"`
+		CardStyle  *string     `json:"cardStyle"`
+		FlowColors *flowColors `json:"flowColors"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeJSON(w, http.StatusBadRequest, apiError{Error: err.Error()})
 		return
 	}
-	if !cardStyles[in.CardStyle] {
-		writeJSON(w, http.StatusBadRequest, apiError{Error: "unknown card style"})
-		return
+	updates := map[string]string{}
+	if in.CardStyle != nil {
+		if !cardStyles[*in.CardStyle] {
+			writeJSON(w, http.StatusBadRequest, apiError{Error: "unknown card style"})
+			return
+		}
+		updates[keyCardStyle] = *in.CardStyle
 	}
-	if err := h.store.SetSetting(keyCardStyle, in.CardStyle); err != nil {
-		writeJSON(w, http.StatusInternalServerError, apiError{Error: err.Error()})
-		return
+	if in.FlowColors != nil {
+		inColor, okIn := normalizeColor(in.FlowColors.In)
+		outColor, okOut := normalizeColor(in.FlowColors.Out)
+		if !okIn || !okOut {
+			writeJSON(w, http.StatusBadRequest, apiError{Error: "color must look like #rrggbb"})
+			return
+		}
+		updates[keyFlowIn], updates[keyFlowOut] = inColor, outColor
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"cardStyle": in.CardStyle})
+	for key, value := range updates {
+		if err := h.store.SetSetting(key, value); err != nil {
+			writeJSON(w, http.StatusInternalServerError, apiError{Error: err.Error()})
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"cardStyle": h.cardStyle(), "flowColors": h.flowColors()})
 }
 
 type settingsPayload struct {

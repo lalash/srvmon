@@ -29,14 +29,18 @@ type Config struct {
 
 // Hub wires the store, the live cache and the background workers together.
 type Hub struct {
-	cfg    Config
-	store  *Store
-	live   *Live
-	events *eventHub
-	alerts *alertEngine
-	logins *loginLimiter
-	certs  *certStore
-	acme   *acmeRunner
+	cfg     Config
+	store   *Store
+	live    *Live
+	events  *eventHub
+	alerts  *alertEngine
+	logins  *loginLimiter
+	certs   *certStore
+	acme    *acmeRunner
+	flows   *flowCache
+	peers   *peerBook
+	rollout *rollout
+	packed  gzipCache
 
 	persistMu   sync.Mutex
 	lastPersist map[int64]int64
@@ -69,6 +73,9 @@ func New(cfg Config, store *Store) *Hub {
 		h.certs = newCertStore(cfg.CertFile, cfg.KeyFile, filepath.Join(filepath.Dir(cfg.DBPath), "certs"))
 	}
 	h.acme = newAcmeRunner()
+	h.flows = newFlowCache()
+	h.peers = &peerBook{}
+	h.rollout = newRollout()
 	return h
 }
 

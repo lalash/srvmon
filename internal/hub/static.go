@@ -4,10 +4,12 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
+	"io"
 	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -155,6 +157,21 @@ func (h *Hub) serveAgentBinary(w http.ResponseWriter, r *http.Request, target st
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
+	// Agents ask for gzip on their own, which cuts the download to well under
+	// half; it has to finish within their timeout on slow links.
+	w.Header().Set("Vary", "Accept-Encoding")
+	if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") && r.Header.Get("Range") == "" {
+		if packed, err := h.packed.get(path, info, file); err == nil {
+			w.Header().Set("Content-Encoding", "gzip")
+			w.Header().Set("Content-Length", strconv.Itoa(len(packed)))
+			_, _ = w.Write(packed)
+			return
+		}
+		if _, err := file.Seek(0, io.SeekStart); err != nil {
+			http.Error(w, "cannot read agent binary", http.StatusInternalServerError)
+			return
+		}
+	}
 	http.ServeContent(w, r, name, info.ModTime(), file)
 }
 

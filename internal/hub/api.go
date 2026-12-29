@@ -15,32 +15,34 @@ import (
 )
 
 type serverView struct {
-	ID               int64             `json:"id"`
-	Name             string            `json:"name"`
-	Tag              string            `json:"tag"`
-	Sort             int               `json:"sort"`
-	Online           bool              `json:"online"`
-	CreatedAt        int64             `json:"createdAt"`
-	LastSeen         int64             `json:"lastSeen"`
-	Hostname         string            `json:"hostname"`
-	OS               string            `json:"os"`
-	Arch             string            `json:"arch"`
-	Kernel           string            `json:"kernel"`
-	AgentVersion     string            `json:"agentVersion"`
-	IPv4             string            `json:"ipv4"`
-	IPv6             string            `json:"ipv6"`
-	Token            string            `json:"token,omitempty"`
-	InstallCommand   string            `json:"installCommand,omitempty"`
-	UninstallCommand string            `json:"uninstallCommand,omitempty"`
-	UpdateTo         string            `json:"updateTo,omitempty"`
-	Disabled         bool              `json:"disabled"`
-	Color            string            `json:"color,omitempty"`
-	InstallOptions   []installOption   `json:"installOptions,omitempty"`
-	LastHost         string            `json:"lastHost,omitempty"`
-	Route            string            `json:"route,omitempty"`
-	RoutePrimary     bool              `json:"routePrimary,omitempty"`
-	Status           *metrics.Snapshot `json:"status,omitempty"`
-	Live             []Sample          `json:"live,omitempty"`
+	ID               int64  `json:"id"`
+	Name             string `json:"name"`
+	Tag              string `json:"tag"`
+	Sort             int    `json:"sort"`
+	Online           bool   `json:"online"`
+	CreatedAt        int64  `json:"createdAt"`
+	LastSeen         int64  `json:"lastSeen"`
+	Hostname         string `json:"hostname"`
+	OS               string `json:"os"`
+	Arch             string `json:"arch"`
+	Kernel           string `json:"kernel"`
+	AgentVersion     string `json:"agentVersion"`
+	IPv4             string `json:"ipv4"`
+	IPv6             string `json:"ipv6"`
+	Token            string `json:"token,omitempty"`
+	InstallCommand   string `json:"installCommand,omitempty"`
+	UninstallCommand string `json:"uninstallCommand,omitempty"`
+	UpdateTo         string `json:"updateTo,omitempty"`
+	// ManualUpdate marks an agent that cannot be updated from the panel.
+	ManualUpdate   bool              `json:"manualUpdate,omitempty"`
+	Disabled       bool              `json:"disabled"`
+	Color          string            `json:"color,omitempty"`
+	InstallOptions []installOption   `json:"installOptions,omitempty"`
+	LastHost       string            `json:"lastHost,omitempty"`
+	Route          string            `json:"route,omitempty"`
+	RoutePrimary   bool              `json:"routePrimary,omitempty"`
+	Status         *metrics.Snapshot `json:"status,omitempty"`
+	Live           []Sample          `json:"live,omitempty"`
 }
 
 type summary struct {
@@ -62,6 +64,7 @@ type dashboardPayload struct {
 	AgentVersion string       `json:"agentVersion"`
 	PushInterval int          `json:"pushInterval"`
 	CardStyle    string       `json:"cardStyle"`
+	FlowColors   flowColors   `json:"flowColors"`
 	Servers      []serverView `json:"servers"`
 	Summary      summary      `json:"summary"`
 }
@@ -79,6 +82,7 @@ func (h *Hub) dashboard(withLive bool) dashboardPayload {
 		AgentVersion: metrics.AgentVersion,
 		PushInterval: h.cfg.PushInterval,
 		CardStyle:    h.cardStyle(),
+		FlowColors:   h.flowColors(),
 		Servers:      []serverView{},
 	}
 
@@ -215,6 +219,7 @@ func (h *Hub) handleListServers(w http.ResponseWriter, r *http.Request) {
 		view.InstallOptions = installOptions(addresses, srv.Token, srv.Name)
 		view.UninstallCommand = uninstallCommand(base)
 		view.LastHost = srv.LastHost
+		view.ManualUpdate = !h.canSelfUpdate(srv.ID, srv.AgentVersion)
 		view.Route, view.RoutePrimary = routeOf(addresses, srv.LastHost)
 		out = append(out, view)
 	}
@@ -304,6 +309,7 @@ func (h *Hub) handleDeleteServer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.live.Remove(id)
+	h.flows.remove(id)
 	h.alerts.forget(id)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
@@ -311,24 +317,43 @@ func (h *Hub) handleDeleteServer(w http.ResponseWriter, r *http.Request) {
 // handleAgentUpdate asks one server — or every out-of-date server when the id
 // is "all" — to replace its agent binary on the next push.
 func (h *Hub) handleAgentUpdate(w http.ResponseWriter, r *http.Request) {
-	var id int64
-	if r.PathValue("id") != "all" {
-		parsed, err := pathID(r)
+	var targets []*Server
+	if r.PathValue("id") == "all" {
+		servers, err := h.store.ListServers()
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, apiError{Error: err.Error()})
+			return
+		}
+		for _, srv := range servers {
+			if srv.AgentVersion != metrics.AgentVersion && h.canSelfUpdate(srv.ID, srv.AgentVersion) {
+				targets = append(targets, srv)
+			}
+		}
+	} else {
+		id, err := pathID(r)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid id"})
 			return
 		}
-		if _, err := h.store.GetServer(parsed); err != nil {
+		srv, err := h.store.GetServer(id)
+		if err != nil {
 			writeJSON(w, http.StatusNotFound, apiError{Error: "server not found"})
 			return
 		}
-		id = parsed
+		if !h.canSelfUpdate(srv.ID, srv.AgentVersion) {
+			writeJSON(w, http.StatusConflict, apiError{Error: "this agent cannot replace itself; run `srvmon update` on the server once"})
+			return
+		}
+		targets = append(targets, srv)
 	}
 
-	count, err := h.store.RequestAgentUpdate(id, metrics.AgentVersion)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, apiError{Error: err.Error()})
-		return
+	count := 0
+	for _, srv := range targets {
+		if err := h.store.RequestAgentUpdate(srv.ID, metrics.AgentVersion); err != nil {
+			writeJSON(w, http.StatusInternalServerError, apiError{Error: err.Error()})
+			return
+		}
+		count++
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"requested": count, "version": metrics.AgentVersion})
 }

@@ -98,6 +98,8 @@ if ! command -v systemctl >/dev/null 2>&1; then
   exit 0
 fi
 
+# The agent replaces its own binary when the panel asks it to update, and
+# ProtectSystem=full makes /usr read-only, so that one directory is opened.
 cat >/etc/systemd/system/srvmon-agent.service <<'EOF'
 [Unit]
 Description=srvmon agent
@@ -112,6 +114,7 @@ RestartSec=5
 NoNewPrivileges=true
 ProtectHome=true
 ProtectSystem=full
+ReadWritePaths=/usr/local/bin
 
 [Install]
 WantedBy=multi-user.target

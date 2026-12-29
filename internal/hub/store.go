@@ -119,6 +119,10 @@ CREATE TABLE IF NOT EXISTS domains (
   sort       INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS peers (
+  ip   TEXT PRIMARY KEY,
+  name TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS samples (
   server_id INTEGER NOT NULL,
   ts        INTEGER NOT NULL,
@@ -306,20 +310,10 @@ func (s *Store) CreateServer(name, tag string) (*Server, error) {
 	return s.GetServer(id)
 }
 
-// RequestAgentUpdate marks servers whose agent should move to version. Passing
-// a single id targets one host; id 0 targets every host not already there.
-func (s *Store) RequestAgentUpdate(id int64, version string) (int64, error) {
-	var res sql.Result
-	var err error
-	if id > 0 {
-		res, err = s.db.Exec(`UPDATE servers SET update_to = ? WHERE id = ?`, version, id)
-	} else {
-		res, err = s.db.Exec(`UPDATE servers SET update_to = ? WHERE agent_version <> ?`, version, version)
-	}
-	if err != nil {
-		return 0, err
-	}
-	return res.RowsAffected()
+// RequestAgentUpdate marks a server whose agent should move to version.
+func (s *Store) RequestAgentUpdate(id int64, version string) error {
+	_, err := s.db.Exec(`UPDATE servers SET update_to = ? WHERE id = ?`, version, id)
+	return err
 }
 
 // Note is an operator's write-up about a server: sanitized HTML plus when it
@@ -488,6 +482,45 @@ func (s *Store) CreateDomain(label, address string) (Domain, error) {
 // address in their own config, so this only stops offering it.
 func (s *Store) DeleteDomain(id int64) error {
 	_, err := s.db.Exec(`DELETE FROM domains WHERE id = ?`, id)
+	return err
+}
+
+// Peer is an address the operator named by hand, for tunnel ends that have no
+// agent of their own.
+type Peer struct {
+	IP   string `json:"ip"`
+	Name string `json:"name"`
+}
+
+// ListPeers returns the hand-named addresses by name.
+func (s *Store) ListPeers() ([]Peer, error) {
+	rows, err := s.db.Query(`SELECT ip, name FROM peers ORDER BY name, ip`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []Peer{}
+	for rows.Next() {
+		var p Peer
+		if err := rows.Scan(&p.IP, &p.Name); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// SavePeer names an address, replacing any earlier name.
+func (s *Store) SavePeer(p Peer) error {
+	_, err := s.db.Exec(`INSERT INTO peers (ip, name) VALUES (?, ?)
+		ON CONFLICT(ip) DO UPDATE SET name = excluded.name`, p.IP, p.Name)
+	return err
+}
+
+// DeletePeer forgets a hand-given name.
+func (s *Store) DeletePeer(ip string) error {
+	_, err := s.db.Exec(`DELETE FROM peers WHERE ip = ?`, ip)
 	return err
 }
 

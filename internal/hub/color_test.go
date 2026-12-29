@@ -83,4 +83,16 @@ func TestCardStyleAcceptsOnlyKnownNames(t *testing.T) {
 	if got := h.dashboard(false).CardStyle; got != "combo" {
 		t.Errorf("dashboard style %q, want combo", got)
 	}
+	if got := save(`{"flowColors":{"in":"#00FF00","out":""}}`); got != http.StatusOK {
+		t.Errorf("saving row colours answered %d", got)
+	}
+	if got := save(`{"flowColors":{"in":"red;background:url(//x)","out":""}}`); got != http.StatusBadRequest {
+		t.Errorf("a CSS injection as a row colour answered %d, want 400", got)
+	}
+	if got, want := h.dashboard(false).FlowColors, (flowColors{In: "#00ff00"}); got != want {
+		t.Errorf("row colours = %+v, want %+v", got, want)
+	}
+	if got := h.dashboard(false).CardStyle; got != "combo" {
+		t.Errorf("saving row colours changed the card style to %q", got)
+	}
 }

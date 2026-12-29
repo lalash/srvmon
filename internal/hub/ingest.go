@@ -16,6 +16,11 @@ const maxPushBytes = 64 << 10
 type agentPush struct {
 	Name     string            `json:"name"`
 	Snapshot *metrics.Snapshot `json:"snapshot"`
+	// Agents older than per-port traffic send neither field.
+	PeersRev *string        `json:"peersRev"`
+	Flows    []metrics.Flow `json:"flows"`
+	// CanUpdate is absent from agents that never report it; see canSelfUpdate.
+	CanUpdate *bool `json:"canUpdate"`
 }
 
 // handleAgentPush accepts one snapshot from an agent. It is the only endpoint
@@ -46,6 +51,8 @@ func (h *Hub) handleAgentPush(w http.ResponseWriter, r *http.Request) {
 
 	now := time.Now()
 	h.live.Put(server.ID, body.Snapshot, now)
+	h.rollout.report(server.ID, body.CanUpdate)
+	h.flows.put(server.ID, body.PeersRev != nil, body.Flows, now)
 
 	snap := body.Snapshot
 	if err := h.store.TouchServer(server.ID, now.Unix(), snap.Hostname, snap.OS, snap.Arch,
@@ -61,16 +68,29 @@ func (h *Hub) handleAgentPush(w http.ResponseWriter, r *http.Request) {
 	}
 
 	reply := map[string]any{"interval": h.cfg.PushInterval}
+	if body.PeersRev != nil {
+		if rev, peers := h.peers.list(h.store, now); rev != *body.PeersRev {
+			reply["peersRev"], reply["peers"] = rev, peers
+		}
+	}
 	// The agent is told to update on every push until it reports the target
 	// version, so an update that failed halfway retries instead of going quiet.
 	if server.UpdateTo != "" {
 		if server.UpdateTo == snap.Agent {
+			h.rollout.done(server.ID)
 			if err := h.store.ClearAgentUpdate(server.ID); err != nil {
 				log.Printf("clear update flag for server %d: %v", server.ID, err)
 			}
 			log.Printf("server %q is now on agent %s", server.Name, snap.Agent)
+		} else if !h.canSelfUpdate(server.ID, snap.Agent) {
+			if err := h.store.ClearAgentUpdate(server.ID); err != nil {
+				log.Printf("clear update flag for server %d: %v", server.ID, err)
+			}
+			log.Printf("server %q cannot replace its agent; run `srvmon update` on it once", server.Name)
 		} else {
-			reply["update"] = server.UpdateTo
+			if h.rollout.admit(server.ID, now) {
+				reply["update"] = server.UpdateTo
+			}
 		}
 	}
 	writeJSON(w, http.StatusOK, reply)
